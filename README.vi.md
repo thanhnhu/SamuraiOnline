@@ -40,8 +40,8 @@ Asset theo giấy phép CC BY 3.0 và CC BY-NC 3.0 — xem `Ikemen-GO/LICENCE.tx
 
 Riêng `Ikemen-GO/sound/` thì **rỗng**, nên màn mẫu báo
 `Failed to open BGM: open sound/kfm.mid` và chơi không có nhạc. Ngoài việc đó
-game vẫn chạy bình thường. Muốn sinh màn Samurai Shodown II và chép nhạc từ
-bản game của bạn, chạy riêng `stagegen`:
+game vẫn chạy bình thường. Muốn sinh màn Samurai Shodown II từ bản game của
+bạn, chạy riêng `stagegen`:
 
 ```bash
 cd SamuraiTools/stagegen
@@ -56,8 +56,10 @@ cd Ikemen-GO
 ./Ikemen_GO_Linux -p1 jubei -p2 jubei2 -s samsho2/B011
 ```
 
-Hiện `stagegen` **ước đoán** nhạc theo số trùng trong tên file, vị trí các lớp,
-tốc độ cuộn và độ cao mặt đất. Palette snapshot 0 chỉ cho màu gần đúng; palette
+Các màn chưa có nhạc: game phát nhạc từ các track audio trên CD, mà bản sao
+`DATA/` không có (`DATA/SND_xx.WAV` là bộ tiếng hô và hiệu ứng của nhân vật,
+không phải nhạc). `stagegen` **ước đoán** vị trí các lớp, tốc độ cuộn và độ
+cao mặt đất. Palette snapshot 0 chỉ cho màu gần đúng; palette
 riêng từng màn và thông số camera/bố cục chính xác vẫn cần được lấy từ game gốc
 đang chạy. Các file `.def`, `.sff` và WAV do công cụ sinh nằm trong thư mục đã
 gitignore `Ikemen-GO/stages/samsho2/` — không được commit hoặc phân phối.

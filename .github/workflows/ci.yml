@@ -54,6 +54,15 @@ jobs:
           go build ./...
           go test ./... -count=1
 
+      # The real-data test skips without SAMSHO2_GAME, which CI never has.
+      - name: samgen
+        working-directory: SamuraiTools/samgen
+        run: |
+          go vet ./...
+          go build ./...
+          GOOS=windows go build ./...
+          go test ./... -count=1
+
   engine:
     name: Engine
     runs-on: ubuntu-latest
@@ -131,3 +140,13 @@ jobs:
             exit 1
           fi
           echo "No game data tracked."
+
+      # samgen -register lists locally generated characters in select.def.
+      # Committed, that block would point every clone at characters it cannot
+      # have; samgen -unregister removes it.
+      - name: No generated characters in select.def
+        run: |
+          if git grep -n 'samgen characters' -- Ikemen-GO/data/select.def; then
+            echo "::error::select.def still lists samgen characters; run samgen -unregister first."
+            exit 1
+          fi

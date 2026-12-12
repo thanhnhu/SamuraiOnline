@@ -44,6 +44,7 @@ jobs:
           (cd Ikemen-GO && go build -o Ikemen_GO_Linux ./src)
           (cd SamuraiTools/chargen && go build -o chargen .)
           (cd SamuraiTools/stagegen && go build -o stagegen .)
+          (cd SamuraiTools/samgen && go build -o samgen .)
           (cd SamuraiLobby && go build -o samurai-lobby .)
 
       # Characters are deliberately absent: they are generated from Samurai
@@ -57,7 +58,7 @@ jobs:
           cp -r Ikemen-GO/Ikemen_GO_Linux Ikemen-GO/data Ikemen-GO/chars \
                 Ikemen-GO/font Ikemen-GO/stages Ikemen-GO/sound \
                 Ikemen-GO/video Ikemen-GO/external "$out/"
-           cp SamuraiTools/chargen/chargen SamuraiTools/stagegen/stagegen \
+           cp SamuraiTools/chargen/chargen SamuraiTools/stagegen/stagegen SamuraiTools/samgen/samgen \
              SamuraiLobby/samurai-lobby "$out/"
           cp README.md ARCHITECTURE.md "$out/"
           cp Ikemen-GO/LICENCE.txt "$out/LICENCE-ikemen.txt" || true
@@ -138,6 +139,7 @@ jobs:
         run: |
           (cd SamuraiTools/chargen && go build -o chargen.exe .)
           (cd SamuraiTools/stagegen && go build -o stagegen.exe .)
+          (cd SamuraiTools/samgen && go build -o samgen.exe . && go build -o paldump.exe ./cmd/paldump)
           (cd SamuraiLobby && go build -o samurai-lobby.exe .)
 
       - name: Assemble bundle
@@ -152,6 +154,7 @@ jobs:
                 Ikemen-GO/stages Ikemen-GO/sound Ikemen-GO/video \
                 Ikemen-GO/external "$out/"
            cp SamuraiTools/chargen/chargen.exe SamuraiTools/stagegen/stagegen.exe \
+             SamuraiTools/samgen/samgen.exe SamuraiTools/samgen/paldump.exe \
              SamuraiLobby/samurai-lobby.exe "$out/"
           cp README.md ARCHITECTURE.md "$out/"
           cp Ikemen-GO/LICENCE.txt "$out/LICENCE-ikemen.txt" || true

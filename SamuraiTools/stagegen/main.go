@@ -27,7 +27,7 @@ func main() {
 	out := flag.String("out", "", "where to write the converted stages")
 	snapshot := flag.Int("palette", 0, "which palette snapshot in GAME1.PRG to use, 0..5")
 	delta := flag.Float64("delta", 1, "how far layers scroll per unit of camera movement")
-	withMusic := flag.Bool("music", true, "copy the game's .WAV music next to the stages")
+	withMusic := flag.Bool("music", false, "copy DATA/SND_*.WAV as stage music (they are character sound banks, not music: see copyMusic)")
 	dumpOnly := flag.Bool("dump", false, "only write the backgrounds as PNG, no stage files")
 	flag.Parse()
 
@@ -51,6 +51,7 @@ func run(data, out string, snapshot int, delta float64, withMusic, dumpOnly bool
 		return err
 	}
 
+	exe := loadExe(data)
 	files, err := filepath.Glob(filepath.Join(data, "*.BGR"))
 	if err != nil {
 		return err
@@ -86,9 +87,17 @@ func run(data, out string, snapshot int, delta float64, withMusic, dumpOnly bool
 		}
 		base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 
+		// Each stage has its own palette RAM (stagepal.go); the snapshot is
+		// the fallback for stages the table does not cover.
+		stagePal := pal
+		if exe != nil {
+			if sp, ok := StagePalette(prg, exe, base); ok {
+				stagePal = sp
+			}
+		}
 		var layers []Layer
 		for i, rec := range archive.Records {
-			img, err := archive.Decode(rec, pal)
+			img, err := archive.Decode(rec, stagePal)
 			if err != nil {
 				fmt.Printf("%-10s layer %d: %v\n", base, i, err)
 				failed++
@@ -140,10 +149,12 @@ func run(data, out string, snapshot int, delta float64, withMusic, dumpOnly bool
 // copyMusic puts the game's .WAV files beside the stages and returns, per stage
 // base name, the path a .def should reference.
 //
-// Which track belongs to which stage is NOT decoded. The game loads music by an
-// index that comes from a table this tool has not found, so the pairing here is
-// by matching numbers: B001.BGR takes SND_01.WAV. That is a guess, and an easy
-// one to correct by editing bgmusic in the generated .def.
+// These files are NOT music. SND_xx.WAV is character xx's sound bank (voices
+// and effects, cut up by the SND_xx.PAT tables in the EXE; SND_17 holds the
+// shared effects - see samgen's snd.go). The game's music is CD audio, played
+// through MCI "cdaudio" (FUN_004d80c0): sound codes 0x21-0x47 select CD tracks
+// 2-0x26 (FUN_004d8330). A copy of the game without its CD tracks has no music,
+// so -music is off by default and only kept for comparison.
 func copyMusic(data, out string) (map[string]string, error) {
 	wavs, err := filepath.Glob(filepath.Join(data, "SND_*.WAV"))
 	if err != nil {

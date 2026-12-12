@@ -43,6 +43,8 @@ Samurai/                      workspace root, not tracked
 | `SamuraiTools/chargen/` | `samurai/chargen` | Builds Ikemen characters from C++ animation tables. |
 | `SamuraiTools/sprtool/` | `samurai/sprtool` | Reverse-engineers and extracts the original game's sprites. |
 | `SamuraiTools/stagegen/` | `samurai/stagegen` | Converts user-supplied `.BGR` stages and `.WAV` tracks into Ikemen stages. |
+| `SamuraiTools/samgen/` | `samurai/samgen` | Builds Ikemen characters for the whole SamSho II roster from the user's own `SAMURAI2.EXE`, `GAME1.PRG` and `.SPR` files. |
+| `SamuraiTools/ghidra/` | — | Ghidra scripts that recover the translated 68000 code in `SAMURAI2.EXE` (see §5). |
 | `deploy/` | — | systemd unit and defaults for running the lobby as a service. |
 | `unity-prototype/` | — | Abandoned Unity attempt. Kept for reference only. |
 
@@ -280,6 +282,135 @@ new reference fails the build rather than the match. `chargen` fills the gaps
 by aliasing missing numbers onto the closest existing frames; transitions the
 engine waits on get an explicitly finite duration.
 
+### `samgen` — the SamSho II roster from the original game
+
+The PC release is the arcade 68000 program translated to x86 by hand. Its
+routines rarely call each other: a routine stores the address of the next one
+in the current object and returns, so Ghidra's default analysis reaches 14% of
+`.text`. `SamuraiTools/ghidra/SeedTranslatedCode.java` seeds a function at
+every pointer into `.text` held in data or in an instruction operand and
+repeats until nothing new appears: 5,199 functions, 62.6% of `.text`, the rest
+being tables. The emulated registers live at `0x614DA0` (D0-D7) and `0x614DC0`
+(A0-A7); A6 is the current object.
+
+Everything below was read from that code, not guessed:
+
+| What | Where | Format |
+|---|---|---|
+| Animation scripts | `PLY_xx.PRG`, embedded in the EXE (file table at VA `0x706908`), loaded at `0x521060` / `0x52B060` | `u32 offset[n]`, then frames: `b0` (bits 0-5 command slots, 6-7 pieces-1), `time`, `u16 flags`, commands, `u16 sprite[pieces]`. Interpreter `FUN_0041ffc4`. |
+| Commands | jump table `0x42014F` | `00` end/hold, `04` loop, `08`/`0C` one-shot calls (sound/effect), `10` set `+0x78`, `20` move s9 dx/dy per tick, `24` boxes |
+| Boxes | collision `FUN_004712b0` | 6 bytes: `u16 attr` (bit 7 of byte 0 = attack list `+0x26`, else body list `+0x3A`), then `a b c d`: x `4a..4a+4b`, y `4c..4c+4d`, mirrored to `-(4a+4b)` when facing left. Attack list is cleared every tick; the body list persists. |
+| Pivots | `GAME1.PRG + 0x8000`, 3 bytes per global sprite number | 10-bit signed x/y; sprite top-left at `pos - pivot` |
+| Piece order | tables `0x4204B2`/`0x4204D2`, priorities `0x420214` | sprite list kept sorted by priority by `FUN_00420b92` |
+| Sprite numbers | `.SPR` record index | global `0..0x3FFF`; `PLY_n` draws from `F0C(n+1).SPR`, the bosses also from `F1400`-`F1A00` |
+| Hit spark | frame flags bits 6-10 | spark animation `0xE8 + n` |
+| Damage | box attribute | low 7 bits of byte 0, out of a 128-unit life bar (quick slash 22, strong slash 42-44, quick kick 12); attribute `0x4080` (damage 0) is the proximity box that makes the opponent guard |
+| Player input | `0x77FD94` (Neo Geo BIOS layout, from the PC keyboard/joystick by `FUN_00412790`), copied each tick to object `+0xE9` held / `+0xEB` pressed / `+0xED` released by `0x45DA57` | bit 0 up, 1 down, 2 back, 3 forward (left/right swapped when facing left, `+0x7F`), 4-7 A B C D. The PC keys only feed this byte; nothing past it knows about them |
+| Command tables | reader `0x4A1F52`; pointer for character n at `0x4D5482 + 4n` | up to 32 entries `{u32 steps, u8 flags, u8 id, u8 mode, u8 handler}`; steps `{u8 mask, u8 value, u16 frames}` ended by mask 0, matched as `(input & mask) == value` on held directions plus buttons pressed or released; flags bit 0 = first step held (charge); mode `0xFF` or armed 0 / disarmed 1 (`+0xF4`); handler indexes `0x4A2354` (specials write the id to `+0xF7`, system actions to `+0xE6`). Later entries overwrite earlier ones |
+| Action scripts | descriptors `0x46C392`: pointer at `4*((n*2+disarmed)*8+kind)`, then 8 bytes per action id; runner `0x46AFCB` | script = steps `{u32 handler, u16 arg}` from `+0xF9`; `arg < 0x8000` is the animation (`0x4000` set: low 10 bits); handlers advance `+0xF9` or end the action (`0x48D252`, `0x48D277`, ...). Kind 1 ids: 0x01/06/0B/10/15/1A standing A B A+B C D C+D, 0x1F-0x24 far, 0x02/07/0C/11/16/1B crouching, 0x03/08/0D/12/17/1C air; 0x25 up specials. Kind is offset by `+0xF3` (far from the opponent) |
+| Player palettes | `FUN_00422da2`/`FUN_00422fa1`: slot byte table `0x422D90`, pointer table `0x422F11` | eight palettes per player into banks `0x100`-`0x170`, from `GAME1.PRG + 0x14200 + 0x200*slot` (`+0x100` for the second colour set) |
+| Physics | integrators `FUN_0041d500`/`FUN_0041d536` | x/y at object `+0x4E`/`+0x50`, velocity `+0x52`/`+0x56` in 8.8 fixed point, acceleration `+0xD0`/`+0xD2`; the player code's ground line is y `0xE0` |
+| Action kinds | `+0xE7` selects the descriptor row (`0x46C392`) | 0 movement/system (direction table `0x46BFA2`: from standing up 6, down 0x0B, back 2, forward 1, up-back 9, up-forward 8; from crouching neutral 0x0A), 1 attacks and specials, 3 hit reactions (shared), 4 throwing, 5 being thrown, 6 round end. Attack buttons go through `0x46BBA6` |
+| Throws | check `0x4AA6EA`, start `0x4AAB79` | hold forward/back + B, A+B, D or C+D (types from `0x469830`, allowed by `0x4AA9B2`) within the range in GAME1 at `0x549E32` (per character, Haohmaru 59 px); thrower kind 4 / victim kind 5, id from `0x4AAE13` (B 0, A+B 1, D 2, C+D 3); a victim that is Earthquake or Kuroko always gets 4. Air throws (`0x4AAE96`, Nakoruru, Hanzo, Galford, Sieger): hold down + B or A+B, both airborne, opponent inside the box at `0x4AB42C + 4n`; ids 7/8 (`0x4AB5BC`), 9/10 on the big victims |
+| Reaction per attack | `0x471BBA` | victim's reaction = word of `0x4AF5B0` row (class + rank), rank = byte 6 of the attack's descriptor, class = `0x471B99[hi & 0x1F]` with hi the attack box's high attribute byte (copied to the victim's `+0x116`); standing victim +4, or +8 when hi has bit 7; air +12. Normals mostly give 1; specials their own (0x47 knocked down, 0x82 thrown high, 0x4D ...) |
+| Hit reactions | params `0x4A4D68`, 16 bytes per kind-3 id; slide `0x45DC74` | +0 hit pause (into `0x770AD4`), +4 slide speed (`+0xB4`, slows 0x100 a tick), +6 more pause; ids 1-3 standing light/medium/heavy (pause 7/13/23, slide 9/12/14 ticks), 4-6 low, 7-9 crouching, 0x13 knocked away, 0x16 knocked down |
+| Velocities | `FUN_0048CA54`, table pointer for character n at `0x4A34E2 + 4n` | `{s16 vx, s16 vy}` per index; D0 = flags<<8 \| index (0x20 clear: index + 0x10; 0x10 clear: airborne; 0x08 next step; 0x04 end action; 0x02 return only). Index 0/1 walk forward/back, 2/3/4 jump forward/back/up, 5 gravity (vy, added every airborne tick at `0x46B4B8`: Haohmaru 131/256, Earthquake 173/256) |
+| Projectiles | spawner `0x4781C0` (D0 = type), type table `0x4783E1` (24-bit handler + class byte), 4 slots per player at `0x770AA6`/`0x770AB6` | a 'TAMA' task copying the owner's position and facing; its handlers pick animations from per-type tables by strength (`+0xF0`) and speeds from the owner's velocity table. The scheduler (`0x415F6A`) runs the handler, then the class routine from `0x416097` (move, accelerate, animate) |
+| POW and rage | gauge `0x45DE9B`, hit gain `0x469F3E`, damage scale `0x46A8C4` | each hit taken adds `0x4A5788[n]` (Haohmaru 4) to the gauge `+0xF0`, one unit a tick up to 0x20; full, rage lasts `0x4A57AC[n]` ticks (`+0xB8`, Haohmaru 532), a rage special ends it; damage x (`0x4A58B0[life/16-1]`, 0x80..0x99, + `0x4A58C0[n]` in rage) / 128 |
+| Sounds | request `0x419EEC` (D0) -> code `0x419F57[D0]`; driver `FUN_004D9620`, `FUN_004D98E0` | `SND_xx.PAT` (embedded): 10-byte entries `{u16 code, u16 start, u16 end, 0, 0}`; the sample is bytes `start*0xA6` to `end*0xA6-4` of `DATA/SND_xx.WAV` (8-bit mono 11025 Hz). Each character's own bank is `SND_xx`; `SND_17` holds shared effects |
+| Round start and end | `0x4270ED`, `0x48D809`, `0x48EB15` | kind-6 actions: winner from `0x427163` (0-3 / 4-7), loser 8, 9 or 0x0B (`0x42707F`), a winner with at most 0x10/0x80 life 0x0D; the round start puts both in 0x0C (ready stance) |
+| CPU opponent | task `ENE-SEQ` (`0x48FF02`, made in the player set-up when the side is not human) | picks a pattern (`+0x66`) from weighted tables by the situation, then plays it from `0x547318` (pattern -> script, 4 tries) and `0x548318` (script: 4 steps of {input byte, frames}) into the player's `+0xE9` (`0x4927B0`). Not ported |
+| Losing the weapon | `0x4AFF61` | sets `+0xF4` (never the bosses) and drops the weapon (effect 0x38); called by the reactions of the rage specials (0x4D, 0x52, 0x50, 0x51, ...). Disarmed, the descriptor row for disarmed applies and walking over the weapon + A/B picks it up (action 0x14, `0x46979B`) |
+
+`samgen -game DIR -all -out Ikemen-GO/chars` writes `ss2_00` ... `ss2_11`
+(17 characters) with every script as action `1000 + slot`, exact frame times
+(`time + 1` ticks), body and attack boxes, and in-move movement as `PosAdd`.
+`-sheet`, `-preview`, `-summary` and `-dump` exist to check all of this by eye.
+
+Slots are mostly shared across characters (even = armed, odd = disarmed), but
+each character's normals are read from its own action descriptors, and any
+slot without an attack box in that character's scripts falls back to the
+common layout. (An earlier hand-made address table had Haohmaru, Nakoruru and
+Hanzo rotated; the descriptors settle it.) Stand, walk, jump, guard and hit
+slots come from the game too (`gameroles.go`): the movement actions the
+direction table picks and the kind-3 reactions, traced per character;
+`-roles FILE` still overrides them.
+
+Special moves come from the command tables: each entry becomes a `.cmd`
+command (`D, DF, F, x`, charges as `~15DB, F, x`, mashes as repeated presses)
+and, per action id, a state that plays the animations its script shows in
+order. `analyzeStep` decodes each step's x86 handler (golang.org/x/arch) to
+see where the script ends, stops at the next script's start, and picks up
+animations a handler sets itself. Air specials (handler 2) are `statetype =
+A`, rage specials (handlers 0x0D-0x0F, POW full) need and spend 1000 power,
+and B+C is the taunt. Disarmed-only entries are left out. `-commands` prints
+the result for one character; `-moves FILE` can still add moves by hand.
+Projectiles are found and measured by running the game's own code: `emu.go`
+interprets the translated x86 (the subset it uses), with the animation
+interpreter, collision and task creation replaced by samgen's own models.
+`proj.go` runs a special's spawning step for each animation frame to find
+when and what it spawns, then runs the projectile for up to 120 ticks of the
+scheduler and records animation, position and velocity. The first animation
+with an attack box becomes an Ikemen `Projectile` (offset, velocity,
+acceleration, lifetime, damage); effects without attack boxes are skipped.
+Walk, jump and gravity come from the velocity table.
+
+`TraceAction` runs a whole player action the way the main loop does (the
+script runner `0x46AFCB`, motion, animation) and records it tick by tick.
+Specials use that run when it completes (222 of 238): the state changes
+animation and moves (`PosAdd`) on the game's ticks and ends when the game's
+action ends, so jumps, dashes and landings follow the original. The others
+fall back to the script walk. Throws (`throws.go`) become a thrower state
+with an unblockable HitDef that sends the opponent to its own "thrown" state
+(880 + id, `p2getp1state = 0`); HitDefs take pause, slide time, slide
+speed and hit time from the reaction each attack really causes
+(`reactions.go`); for the reactions of their own, the HitDef sends the
+victim to state 6000 + id, which every character has: its own traced run of
+that reaction. Handler 0x10 (the long motions + button) is a 300-tick stance
+(animation 82), generated as such. Specials whose run changes with the
+opponent close (Genjuro's rushes) get a close variant, tried first within
+40 px. A projectile's animation once it stops hitting becomes its
+`projremanim`.
+
+Hits are emulated too. `TraceDuel` runs a match as the game does: both
+players as the game's player tasks (`0x45C800`: input, command reader,
+actions), the real animation interpreter (`FUN_0041FFC4`, with the PLY files
+loaded at `0x521060` + base, tables `0x614E68`/`0x520FE0`, and the sprite list
+reset as at `0x415E43`) so the attack and body box lists are the game's own,
+spawned tasks (projectiles), and the `-ATR CHK` task (`0x471576`), which finds
+the hits and applies them. Each ground special is run against a standing
+opponent at increasing distances until it hits; where the attacker's run
+changes after the hit, the rest of that run becomes an internal state the
+special switches to on `MoveHit`, resuming the same animation frame.
+Specials whose run could not be traced alone take the duel's miss instead.
+
+The same duels supply the sounds: every request the attacker makes becomes a
+`PlaySnd` on its tick, the one on the hit tick the HitDef's `hitsound`, and
+what the opponent says once hit its voice for that reaction (custom reaction
+states; the basic ones through state -2). The samples are cut from the banks
+into the character's `.snd`. Win (180/181, one of two), lose by time over
+(170), draw (175), the weary win (182) and the intro (190, the ready stance)
+play the kind-6 scripts. POW, rage and the damage scale
+run in state -2 (the power bar shows the POW gauge); rage specials need rage
+and end it. Reactions that disarm set `var(52)`; bare-handed, the states use
+the disarmed animations (normals: the disarmed descriptor row; movement:
+state -3), armed-only specials are refused, and A or B near the dropped
+weapon picks it up (state 1500). No separate portrait art was found in the
+game's files (`SQU_xx` are not portraits; `GAME_CV`/`END_CV` are a second
+data bank), so portraits 9000,0/9000,1 are cut from the standing pose.
+
+Palettes come from the player palette store above. Sprites are written as
+8-bit paletted PNG (SFF format 10): indices 1-128 are the player's eight
+palettes, 129-255 the fixed colours, and both of the game's colour sets ship as
+palettes 1,1 / 1,2 and `pal1`/`pal2` `.act` files, so player 2 gets the second
+set by palette swap. A test checks the indexed sprites against direct RGBA
+composition pixel for pixel. `paldump` (Windows) can still
+copy palette RAM out of a running `SAMURAI2.EXE` for `samgen -palram`.
+
+`-register Ikemen-GO/data/select.def` adds the characters to the select screen
+inside a marked block, named after their fighters; `-unregister` removes it,
+and CI refuses a `select.def` that still contains it.
+
 ### `stagegen` — user-supplied stages and music
 
 Decodes the `.BGR` background planes using the eight-row-per-scanline layout
@@ -409,6 +540,9 @@ SAMURAI_LIVE_LOBBY=http://<lobby-host>:8080 SAMURAI_LIVE_ROLE=host \
 - TCP relay for match setup, direct-first with a relay fallback
 - Engine builds and runs; lobby browser reachable from the main menu
 - `chargen`: Jubei + Jubei 2P, 100+ animations, 18 attacks, 3 specials — tested
+- `samgen`: all 17 SamSho II characters from the original data, ~500 actions
+  each with exact frame timing and boxes; all load and compile in the engine
+  (`samgen_chars_test.go`)
 - `sprtool`: `.SPR` fully decoded, 12,472 sprites extracted with true colour
 - SamSho mechanics: POW gauge on damage, rage at POW ≥ 2500, disarm and rearm
 - Spectator mode, via `ggpo.NewSpectator`
@@ -422,10 +556,9 @@ SAMURAI_LIVE_LOBBY=http://<lobby-host>:8080 SAMURAI_LIVE_ROLE=host \
 |---|---|
 | **Never tested across the internet** | Punching works between two machines through one NAT, but every test so far has been on one LAN. A symmetric NAT or CGNAT, which is what most home connections now give out, is a much harder case and is still unproven. |
 | **The game itself has never been played over the network** | `netcheck` proves the path opens. It says nothing about character select syncing, rollback behaviour or desync. |
-| **Only one real character** | Jubei, from Samurai Shodown **1**. Not a SamSho II roster. |
-| **Extracted sprites are unusable as characters** | The `.SPR` record has no pivot, no animation grouping, no frame duration, no hitboxes. Building characters from them means reverse-engineering the animation system too. |
-| **Palettes are per-character at runtime** | The pointer table at VA `0x77EC00` is zero in the EXE and filled at run time, so only Haohmaru's colours are known statically. Needs a live palette-RAM dump. |
-| **Gameplay untuned** | Velocities are KFM defaults. Scale, timing, and hit properties are unverified against the original. |
+| **Moves follow the game's runs, not live code** | Each special is one run without a hit (far, and 40 px close) plus, where it differs, one run that hits a standing, idle opponent; branches on held buttons, on a guarding or airborne opponent, or on later hits take the paths those runs took. A projectile is one Ikemen animation at one speed. After the 0x10 stance the game lets forward guard for 15 ticks (`+0x113`); Ikemen has no forward guard. Nothing has been checked by playing yet. |
+| **No game AI, screens or music** | The CPU opponent is Ikemen's own: the game's AI task runs in the emulator but stalls without the round sequence around it, so its pattern choice is not ported. The select screen, story and endings (`END_CV`, the `SQU_xx` text bitmaps) and music are not converted; portraits are cut from the standing pose. |
+| **Basic hit slides are averaged** | The basic reactions run through Ikemen's common hit states, which slide at one speed; the game slows 0x100 a tick, so samgen uses the speed that covers the same distance. |
 | **Spectators do not verify content** | Players compare a content fingerprint before a match; watchers do not. A watcher whose `select.def` differs from the host's will load the wrong fighters, because the manifest carries roster indices. |
 
 ---

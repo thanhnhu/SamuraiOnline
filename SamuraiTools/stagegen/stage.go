@@ -13,10 +13,11 @@ import (
 const (
 	stageWidth  = 320
 	stageHeight = 240
-	// groundLine is where characters stand, measured from the top. The value
-	// the original uses is not in the .BGR file, so this is a starting point to
-	// tune per stage rather than a decoded constant.
-	groundLine = 200
+	// groundLine is where characters stand, measured from the top. With the
+	// camera at rest (Y 0x120, FUN_0042146e) the game draws a standing
+	// fighter's feet (Y 224) at screen Y 224 (0x420A86); the Neo Geo picture
+	// starts at line 16, so that is 16 px above the bottom: 224 of 240 here.
+	groundLine = 224
 )
 
 // Layer is one decoded background plane on its way into a stage.

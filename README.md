@@ -42,8 +42,8 @@ here than a small one. They are CC BY 3.0 and CC BY-NC 3.0 — see
 
 `Ikemen-GO/sound/` is the exception: it is empty, so the sample stage prints
 `Failed to open BGM: open sound/kfm.mid` and plays in silence. The game is
-otherwise unaffected. To generate Samurai Shodown II stages and copy their
-music from your own game-data copy, run `stagegen` separately:
+otherwise unaffected. To generate Samurai Shodown II stages from your own
+game-data copy, run `stagegen` separately:
 
 ```bash
 cd SamuraiTools/stagegen
@@ -58,8 +58,10 @@ cd Ikemen-GO
 ./Ikemen_GO_Linux -p1 jubei -p2 jubei2 -s samsho2/B011
 ```
 
-`stagegen` currently guesses the stage-to-music pairing from matching file
-numbers, and uses an estimated layer placement, scroll rate, and floor height.
+The stages have no music: the game plays its music from CD audio tracks,
+which a copy of `DATA/` does not include (`DATA/SND_xx.WAV` are the
+characters' voice and effect banks, not music). `stagegen` uses an estimated
+layer placement, scroll rate, and floor height.
 Palette snapshot 0 is only an approximation; exact per-stage palettes and
 camera/layout values still need to be recovered from a running original game.
 Generated `.def`, `.sff`, and WAV files stay in the ignored
