@@ -21,7 +21,7 @@ const (
 	grabAnimBase = 20000 // + slot: the animation with the catching box
 	grabHeld     = 990   // the victim, carried (the grabber's state)
 	grabRelease  = 991   // the victim, thrown off
-	grabDamage   = 160   // Ikemen units when no throw of the character says otherwise
+	grabDamage   = 80    // Ikemen units when no throw of the character says otherwise
 )
 
 // isGrab reports whether the run up to the hit shows no attack box: the

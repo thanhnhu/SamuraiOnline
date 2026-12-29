@@ -58,7 +58,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		if err := WriteMotif(e, *motif); err != nil {
+		if err := WriteMotif(e, *game, *motif); err != nil {
 			log.Fatal(err)
 		}
 		if err := WriteHUD(*game, *motif, filepath.Join(*motif, motifDir)); err != nil {

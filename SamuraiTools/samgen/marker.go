@@ -28,7 +28,7 @@ const (
 	markerReach      = 16   // 0x4BBF76
 	markerArrive     = 8    // 0x4BBCDC
 	markerTimeout    = 600  // the runner's own limit (+0xD4, 0x4BBB81)
-	markerState      = 1600 // + 10*strength: flying; +1 slashing; +2 done
+	markerState      = 1600 // + 10*strength: flying; +1 slashing; +2 done; +3 image
 )
 
 type MarkerDash struct {
@@ -36,6 +36,7 @@ type MarkerDash struct {
 	VX, AX   float64 // px per tick, px per tick squared
 	Life     int
 	StopAnim int
+	Trail    int // ticks between the images it leaves
 }
 
 // markerDash recognises the dash slash by its first script step and reads
@@ -53,13 +54,13 @@ func markerDash(ch *Character, script uint32, id byte) *MarkerDash {
 	if !ok {
 		return nil
 	}
-	m := ch.Exe.Bytes(p, 6)
+	m := ch.Exe.Bytes(p, 8)
 	a := ch.Exe.Bytes(markerStopAnimVA+2*uint32(s), 2)
 	if m == nil || a == nil {
 		return nil
 	}
 	w := func(i int) int { return int(int16(binary.LittleEndian.Uint16(m[2*i:]))) }
-	return &MarkerDash{Strength: s, VX: float64(w(0)) / 256, AX: float64(w(1)) / 256, Life: w(2),
+	return &MarkerDash{Strength: s, VX: float64(w(0)) / 256, AX: float64(w(1)) / 256, Life: w(2), Trail: w(3),
 		StopAnim: int(binary.LittleEndian.Uint16(a))}
 }
 
@@ -95,6 +96,9 @@ keyctrl = 0
 ownpal = 1
 
 `, n.Name, n.Near, markerFlyAnim, d.StopAnim, id, rawBase+n.Near, fly)
+	if bodiless(ch, 1, n.ActionID) {
+		writeBodiless(sb, id)
+	}
 	for _, s := range n.Sounds {
 		if s.Tick <= 2 && b.sounds[s.Code] {
 			g, k := sndKey(s.Code)
@@ -153,7 +157,51 @@ trigger3 = FrontEdgeDist <= 0
 value = %[4]d
 
 `, fly, d.Life, markerReach, slash)
+	if d.Trail > 0 {
+		// Images left behind (0x4BC0B0) wait for the marker to stop, then
+		// run up to it and vanish (0x4BC162).
+		fmt.Fprintf(sb, `[State %[1]d, Image]
+type = Helper
+trigger1 = Time > 0 && Time %% %[2]d = 0
+helpertype = normal
+name = "dash image"
+id = %[3]d
+stateno = %[3]d
+pos = 0, 0
+postype = p1
+keyctrl = 0
+ownpal = 1
+
+`, fly, d.Trail, fly+3)
+	}
 	fmt.Fprintf(sb, gone, fly)
+	if d.Trail > 0 {
+		fmt.Fprintf(sb, `[Statedef %[1]d]
+type = A
+movetype = I
+physics = N
+anim = %[2]d
+ctrl = 0
+velset = 0, 0
+sprpriority = 1
+
+[State %[1]d, Run]
+type = VelSet
+trigger1 = Parent,StateNo != %[3]d && Vel X = 0
+x = %[4]s
+
+[State %[1]d, Faster]
+type = VelAdd
+trigger1 = Vel X > 0
+x = %[5]s
+
+[State %[1]d, Gone]
+type = DestroySelf
+trigger1 = Root,StateNo != %[6]d
+trigger2 = Parent,StateNo != %[3]d && abs(ParentDist X) <= %[7]d
+
+`, fly+3, rawBase+markerFlyAnim, fly, f(d.VX), f(d.AX), id, markerArrive)
+	}
 	fmt.Fprintf(sb, `[Statedef %[1]d]
 type = A
 movetype = A

@@ -3390,6 +3390,7 @@ type Char struct {
 	stchtmp              bool
 	inguarddist          bool
 	pushed               bool
+	touching             bool // samsho2.go
 	hitdefContact        bool
 	atktmp               int8 // 1 hitdef can hit, 0 cannot hit, -1 other
 	hittmp               int8 // 0 idle, 1 being hit, 2 falling, -1 reversaldef
@@ -9821,7 +9822,11 @@ func (c *Char) posUpdate() {
 		}
 	} else {
 		if nobind[0] {
-			c.setPosX(c.oldPos[0]+c.vel[0]*c.facing+pushDist, false)
+			velx := c.vel[0]
+			if c.touching {
+				velx *= 0.5
+			}
+			c.setPosX(c.oldPos[0]+velx*c.facing+pushDist, false)
 		}
 		if nobind[1] {
 			c.setPosY(c.oldPos[1]+c.vel[1], false)
@@ -11531,6 +11536,14 @@ func (c *Char) hitResultCheck(getter *Char, proj *Projectile) (hitResult int32) 
 				e.anglerot[0] = sparkangle
 				c.commitExplod(i)
 			}
+		}
+	}
+
+	if hd.reversal_attr <= 0 {
+		if isProjectile {
+			c.markHit(getter, proj, hd.id)
+		} else {
+			c.markHit(getter, nil, hd.id)
 		}
 	}
 
@@ -14194,7 +14207,9 @@ func (cl *CharList) collisionDetection() {
 	// It doesn't need to run in "sortedOrder", but it should be harmless
 	// An attempt was made to skip redundant player pair checks, but that makes chars push each other too slowly in screen corners
 	for _, idx := range sortedOrder {
-		cl.pushDetection(cl.runOrder[idx])
+		if !cl.stepPush(cl.runOrder[idx]) {
+			cl.pushDetection(cl.runOrder[idx])
+		}
 	}
 
 	// Rebind players if necessary

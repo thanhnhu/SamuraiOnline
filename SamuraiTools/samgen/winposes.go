@@ -42,8 +42,67 @@ func roundEndAnims(ch *Character, b *Built, ids []int) []int {
 	return nil
 }
 
+// leavingRun is the pose of ids as the game runs it when it walks the
+// character off the screen (Ukyo flees, Kyoshiro strides away), up to the
+// tick it is out of sight; nil for a pose struck on the spot.
+func leavingRun(ch *Character, ids []int) []PathTick {
+	const gone = 360 // px: past the far edge from anywhere on screen
+	for _, id := range ids {
+		tr, err := TraceAction(ch, 6, id, 400, false, false)
+		if err != nil || !validAnims(ch, tr) {
+			continue
+		}
+		for t := range tr {
+			if tr[t].X >= gone || tr[t].X <= -gone {
+				return tracePath(tr[:t+1], 0)
+			}
+		}
+		return nil
+	}
+	return nil
+}
+
+func validAnims(ch *Character, tr []ActionTick) bool {
+	for _, t := range tr {
+		if t.Anim <= 0 || t.Anim >= len(ch.Ply.Anims) || len(ch.Ply.Anims[t.Anim].Frames) == 0 {
+			return false
+		}
+	}
+	return len(tr) > 0
+}
+
+// writeLeaving follows a leavingRun: free of the screen's edge and of the
+// loser, then out of sight. The round waits for it.
+func writeLeaving(sb *strings.Builder, state int, path []PathTick) {
+	fmt.Fprintf(sb, `[State %[1]d, Free]
+type = ScreenBound
+trigger1 = 1
+value = 0
+movecamera = 0, 0
+
+[State %[1]d, Through]
+type = PlayerPush
+trigger1 = 1
+value = 0
+
+[State %[1]d, Wait]
+type = AssertSpecial
+trigger1 = Time < %[2]d
+flag = RoundNotOver
+
+[State %[1]d, Gone]
+type = AssertSpecial
+trigger1 = Time >= %[2]d
+flag = Invisible
+flag2 = NoShadow
+
+`, state, len(path))
+	writePath(sb, state, path)
+}
+
 // WriteRoundEnd writes the win, lose and draw states. Ikemen ends the
-// round on its own clock; the states only show the poses.
+// round on its own clock; the states show the poses, and the
+// two that leave the screen (writeLeaving).
 func (b *Built) WriteRoundEnd(ch *Character) string {
 	var sb strings.Builder
 	anims := map[int][]int{}
@@ -55,16 +114,24 @@ func (b *Built) WriteRoundEnd(ch *Character) string {
 		if len(a) == 0 {
 			continue
 		}
+		var leaving []PathTick
+		if r.state == 180 || r.state == 181 {
+			leaving = leavingRun(ch, r.ids)
+		}
+		physics := "S"
+		if len(leaving) > 0 {
+			physics = "N"
+		}
 		fmt.Fprintf(&sb, `; %s (game kind-6 action, animations %v)
 [Statedef %d]
 type = S
 movetype = I
-physics = S
+physics = %s
 ctrl = 0
 velset = 0, 0
 anim = %d
 
-`, r.name, a, r.state, rawBase+a[0])
+`, r.name, a, r.state, physics, rawBase+a[0])
 		if r.state == 180 && len(anims[182]) > 0 {
 			sb.WriteString("[State 180, Weary]\ntype = ChangeState\ntrigger1 = Time = 0 && Life * 128 <= LifeMax * 16\nvalue = 182\n\n")
 		}
@@ -74,8 +141,13 @@ anim = %d
 		}
 		if r.state == 190 {
 			// Ikemen waits for the intro flag to clear before the fight.
+			// The engine hands out control itself, on "FIGHT!".
 			sb.WriteString("[State 190, Intro]\ntype = AssertSpecial\ntrigger1 = Time < 60\nflag = Intro\n\n")
-			sb.WriteString("[State 190, End]\ntype = ChangeState\ntrigger1 = Time >= 60\nvalue = 0\nctrl = 1\n\n")
+			sb.WriteString("[State 190, End]\ntype = ChangeState\ntrigger1 = Time >= 60\nvalue = 0\nctrl = 0\n\n")
+		}
+		if len(leaving) > 0 {
+			writeLeaving(&sb, r.state, leaving)
+			continue
 		}
 		prev := a[0]
 		for _, n := range a[1:] {

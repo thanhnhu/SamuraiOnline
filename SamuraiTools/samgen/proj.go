@@ -582,12 +582,14 @@ func (w *projWorld) useRealAnims() bool {
 	return true
 }
 
+const spriteNodeVA = 0x770a42 // the next free node of the sprite list
+
 // resetSprites does what the frame loop does at 0x415E43 before objects
 // run: an empty sprite list (head 0x771000, tail 0x771FC0, nodes from
 // 0x771040 on), which the animation interpreter links its sprites into.
 func (w *projWorld) resetSprites() {
 	m := w.m
-	m.Write(0x770a42, 4, 0x771040)
+	m.Write(spriteNodeVA, 4, 0x771040)
 	m.Write(0x771000+2, 2, 0x1fc0)
 	m.Write(0x771fc0, 2, 0x1000)
 	m.Write(0x771fc0+4, 2, 0xffff)
@@ -620,6 +622,8 @@ type Duel struct {
 	VictimSounds []int
 	Disarmed     bool // the hit knocked the opponent's weapon away (+0xF4)
 	NoContact    bool // run without the hit check: the attacker's own movement
+
+	fx *effectLog // notes the tasks the run starts (effects.go)
 }
 
 func DuelRun(ch *Character, id, dist, n int, rage bool) (Duel, error) {
@@ -654,6 +658,9 @@ func traceDuel(ch *Character, id, dist, n int, rage bool, d *Duel) ([]ActionTick
 	if rage {
 		m.Write(pl+0xf0, 1, 0x20)
 	}
+	if d.fx != nil {
+		d.fx.begin(w)
+	}
 	if d.NoContact {
 		// 0x45E247 keeps a player within 120 px of the screen centre
 		// (+0x5C) and flags the wall (+0xE8). In a match the camera
@@ -666,7 +673,9 @@ func traceDuel(ch *Character, id, dist, n int, rage bool, d *Duel) ([]ActionTick
 	var out []ActionTick
 	hit, started := -1, false
 	for t := 0; t < n; t++ {
-		if t == 2 {
+		if t == 2 && d.fx != nil {
+			d.fx.force()
+		} else if t == 2 {
 			m.Write(pl+0xf7, 1, uint32(id)) // what the command reader leaves
 		}
 		if d.NoContact {
@@ -689,8 +698,12 @@ func traceDuel(ch *Character, id, dist, n int, rage bool, d *Duel) ([]ActionTick
 			if w.dead[o] {
 				continue
 			}
+			node := m.R32(spriteNodeVA)
 			if err := w.runHandler(o); err != nil && (o == pl || o == opp) {
 				return out, hit, err
+			}
+			if d.fx != nil && !w.dead[o] {
+				d.fx.see(o, m.R32(spriteNodeVA) != node)
 			}
 		}
 		if !d.NoContact {
@@ -700,6 +713,12 @@ func traceDuel(ch *Character, id, dist, n int, rage bool, d *Duel) ([]ActionTick
 			}
 		}
 		kind, cur := int(m.R8(pl+0xe7)), int(m.R8(pl+0xe6))
+		if d.fx != nil {
+			if d.fx.next(kind, cur, m.R8(opp+0xe7) == 3 || m.R16(opp+0xca) != 0) {
+				break
+			}
+			continue
+		}
 		if !started {
 			if kind == 1 && cur == id {
 				started = true

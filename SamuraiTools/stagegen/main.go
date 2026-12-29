@@ -15,6 +15,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"image"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -26,7 +27,6 @@ func main() {
 	data := flag.String("data", "", "the game's DATA directory")
 	out := flag.String("out", "", "where to write the converted stages")
 	snapshot := flag.Int("palette", 0, "which palette snapshot in GAME1.PRG to use, 0..5")
-	delta := flag.Float64("delta", 1, "how far layers scroll per unit of camera movement")
 	withMusic := flag.Bool("music", false, "copy DATA/SND_*.WAV as stage music (they are character sound banks, not music: see copyMusic)")
 	dumpOnly := flag.Bool("dump", false, "only write the backgrounds as PNG, no stage files")
 	flag.Parse()
@@ -35,13 +35,13 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(*data, *out, *snapshot, *delta, *withMusic, *dumpOnly); err != nil {
+	if err := run(*data, *out, *snapshot, *withMusic, *dumpOnly); err != nil {
 		fmt.Fprintf(os.Stderr, "stagegen: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(data, out string, snapshot int, delta float64, withMusic, dumpOnly bool) error {
+func run(data, out string, snapshot int, withMusic, dumpOnly bool) error {
 	prg, err := os.ReadFile(filepath.Join(data, "GAME1.PRG"))
 	if err != nil {
 		return fmt.Errorf("the palette lives in GAME1.PRG: %w", err)
@@ -73,75 +73,150 @@ func run(data, out string, snapshot int, delta float64, withMusic, dumpOnly bool
 		}
 	}
 
-	var stages, decoded, failed int
+	archives := map[string]*Archive{}
+	home := map[uint16]string{} // record ID -> the file holding it
+	var decoded, failed int
 	for _, path := range files {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
+		base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 		archive, err := Parse(raw)
 		if err != nil {
-			fmt.Printf("%-10s %v\n", filepath.Base(path), err)
+			fmt.Printf("%-10s %v\n", base, err)
 			failed++
 			continue
 		}
-		base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-
-		// Each stage has its own palette RAM (stagepal.go); the snapshot is
-		// the fallback for stages the table does not cover.
-		stagePal := pal
-		if exe != nil {
-			if sp, ok := StagePalette(prg, exe, base); ok {
-				stagePal = sp
+		archives[base] = archive
+		for _, rec := range archive.Records {
+			if _, ok := home[rec.ID]; !ok {
+				home[rec.ID] = base
 			}
 		}
-		var layers []Layer
-		for i, rec := range archive.Records {
-			img, err := archive.Decode(rec, stagePal)
-			if err != nil {
-				fmt.Printf("%-10s layer %d: %v\n", base, i, err)
-				failed++
-				continue
-			}
-			layers = append(layers, Layer{ID: rec.ID, Image: img})
-			decoded++
-
-			if dumpOnly {
-				name := fmt.Sprintf("%s_%d_id%d.png", base, i, rec.ID)
-				fh, err := os.Create(filepath.Join(out, name))
-				if err != nil {
-					return err
-				}
-				err = png.Encode(fh, img)
-				fh.Close()
-				if err != nil {
-					return err
-				}
-			}
-		}
-		if dumpOnly || len(layers) == 0 {
-			continue
-		}
-
-		opt := StageOptions{Name: base, Delta: delta, Music: music[base]}
-		if err := WriteStage(out, base, layers, opt); err != nil {
-			return err
-		}
-		note := "no music"
-		if opt.Music != "" {
-			note = filepath.Base(opt.Music)
-		}
-		fmt.Printf("%-10s %d layer(s), %-12s -> %s.def\n", base, len(layers), note, base)
-		stages++
 	}
 
 	if dumpOnly {
+		for _, path := range files {
+			base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+			archive := archives[base]
+			if archive == nil {
+				continue
+			}
+			for i, rec := range archive.Records {
+				img, err := archive.Decode(rec, stagePalette(prg, exe, base, pal))
+				if err != nil {
+					fmt.Printf("%-10s layer %d: %v\n", base, i, err)
+					failed++
+					continue
+				}
+				if err := writePNG(filepath.Join(out, fmt.Sprintf("%s_%d_id%d.png", base, i, rec.ID)), img); err != nil {
+					return err
+				}
+				decoded++
+			}
+		}
 		fmt.Printf("\n%d layers decoded, %d failed\n", decoded, failed)
-	} else {
-		fmt.Printf("\n%d stages written from %d layers, %d failed\n", stages, decoded, failed)
+		return failure(failed)
 	}
-	if failed > 0 {
-		return fmt.Errorf("%d layers failed to decode", failed)
+
+	if exe == nil {
+		return fmt.Errorf("SAMURAI2.EXE is needed beside DATA: it holds the stage layouts")
+	}
+	decode := func(id uint16, base string) (*image.NRGBA, error) {
+		archive := archives[home[id]]
+		if archive == nil {
+			return nil, fmt.Errorf("no .BGR file holds layer %d", id)
+		}
+		for _, rec := range archive.Records {
+			if rec.ID == id {
+				return archive.Decode(rec, stagePalette(prg, exe, base, pal))
+			}
+		}
+		return nil, fmt.Errorf("no layer %d in %s", id, home[id])
+	}
+
+	stages := 0
+	for n := 0; n < stagePalCount; n++ {
+		layout, ok, err := LoadLayout(exe, n)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		base := fmt.Sprintf("B0%02X", n+1)
+		layers, err := buildLayers(layout, func(id uint16) (*image.NRGBA, error) { return decode(id, base) })
+		if err != nil {
+			fmt.Printf("%-10s %v\n", base, err)
+			failed++
+			continue
+		}
+		if err := WriteStage(out, base, layers, StageOptions{Name: base, Music: music[base]}); err != nil {
+			return err
+		}
+		fmt.Printf("%-10s main layer %d, far layer %d (mode %d)\n", base, layout.Main, layout.Far, layout.FarMode)
+		stages++
+	}
+	fmt.Printf("\n%d stages written, %d failed\n", stages, failed)
+	return failure(failed)
+}
+
+// buildLayers decodes a stage's planes, back to front. The far plane that
+// only shows when zoomed out hangs in front of the scenery.
+func buildLayers(l StageLayout, decode func(uint16) (*image.NRGBA, error)) ([]Layer, error) {
+	main, err := decode(l.Main)
+	if err != nil {
+		return nil, err
+	}
+	if h := main.Bounds().Dy(); h != tilemapRows {
+		return nil, fmt.Errorf("main layer %d is %d lines high, want %d", l.Main, h, tilemapRows)
+	}
+	layers := []Layer{{
+		ID:    l.Main,
+		Image: unwrap(main, mainFrom, mainRows),
+		Y:     -(mainRestY + pictureTop) + mainFrom,
+	}}
+	if l.FarMode == farNone {
+		return layers, nil
+	}
+	img, err := decode(l.Far)
+	if err != nil {
+		return nil, err
+	}
+	far := Layer{ID: l.Far, Image: img, Mode: l.FarMode, Y: l.FarY}
+	if l.FarMode == farZoom {
+		return append(layers, far), nil
+	}
+	return append([]Layer{far}, layers...), nil
+}
+
+// stagePalette is the stage's own palette RAM (stagepal.go), or the snapshot
+// for the pictures that table does not cover.
+func stagePalette(prg, exe []byte, base string, fallback *Palette) *Palette {
+	if exe != nil {
+		if p, ok := StagePalette(prg, exe, base); ok {
+			return p
+		}
+	}
+	return fallback
+}
+
+func writePNG(path string, img image.Image) error {
+	fh, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := png.Encode(fh, img); err != nil {
+		fh.Close()
+		return err
+	}
+	return fh.Close()
+}
+
+func failure(n int) error {
+	if n > 0 {
+		return fmt.Errorf("%d failed", n)
 	}
 	return nil
 }

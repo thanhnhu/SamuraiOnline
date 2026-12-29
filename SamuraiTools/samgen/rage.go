@@ -47,7 +47,7 @@ func (b *Built) WriteRage(ch *Character) string {
 	// reactions of their own, and being thrown.
 	firstHit := fmt.Sprintf("(StateNo = 5000 || StateNo = 5010 || StateNo = 5020 || StateNo = 5030 || StateNo = 5070 || StateNo = [6000, 6255] || StateNo = [%d, %d])", thrownState, thrownState+19)
 	l := "(Life * 128 / LifeMax)"
-	return fmt.Sprintf(`; POW gauge and rage (game tables: gain %d per hit, rage %d ticks,
+	return WriteHitSlow(ch.Exe, firstHit) + fmt.Sprintf(`; POW gauge and rage (game tables: gain %d per hit, rage %d ticks,
 ; rage damage +%d/128)
 ; (state -2 controllers)
 

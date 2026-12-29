@@ -47,7 +47,7 @@ func playerPaletteOffset(e *Exe, no, colour int) (int, error) {
 // this character on the player 1 side: the base image with banks
 // 0x100-0x17F replaced by the character's colours.
 func (ch *Character) PlayerPalette(colour int) ([]color.RGBA, error) {
-	ram := ch.Game1.Palette(0)
+	ram := ch.Game1.FightPalette()
 	off, err := playerPaletteOffset(ch.Exe, ch.No, colour)
 	if err != nil {
 		return nil, err

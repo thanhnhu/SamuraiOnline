@@ -216,8 +216,11 @@ Security decisions worth keeping:
 | `src/netplay.go` | changed | `conn` is now `net.Conn`; added `AcceptRelayed`/`ConnectRelayed` and the direct-first `AcceptDirectThenRelay`/`ConnectDirectThenRelay`. |
 | `src/rollback.go` | changed | `InitP1`/`InitP2` call `natRemote` and `initGGPOConnection`; added `InitSpectator` and `attachSpectators`. |
 | `src/script.go` | changed | `enterNetPlay` uses shared `netPlayBegin()`. |
+| `src/samsho2.go` | new | Rules of the original that Ikemen lacks: bodies that push, slow motion after a hit, and the exact point where a hit lands (for its spark). Only characters that ask for them (constant `push.step`, map `_iksys_hitslow`) get them. |
+| `src/char.go` | changed | Calls the body rule before the stock push; half speed while bodies touch. |
+| `src/image.go` | changed | Reads a `.sff` into memory before parsing it, for faster loading. |
 | `src/config.go` | changed | `Netplay.LobbyURL`, `Netplay.LobbyName`. |
-| `src/system.go` | changed | calls `lobbyScriptInit(l)`. |
+| `src/system.go` | changed | calls `lobbyScriptInit(l)`; runs the hit slow motion each tick. |
 | `external/script/lobby.lua` | new | Lobby browser screen, spectator entry, manifest publishing. |
 | `external/script/main.lua` | changed | `lobbybrowser` handler; `f_connect` takes a relay role. |
 | `data/ikemen1/system.def` | changed | `ONLINE LOBBY` menu entry. |
@@ -303,8 +306,10 @@ Everything below was read from that code, not guessed:
 | Pivots | `GAME1.PRG + 0x8000`, 3 bytes per global sprite number | 10-bit signed x/y; sprite top-left at `pos - pivot` |
 | Piece order | tables `0x4204B2`/`0x4204D2`, priorities `0x420214` | sprite list kept sorted by priority by `FUN_00420b92` |
 | Sprite numbers | `.SPR` record index | global `0..0x3FFF`; `PLY_n` draws from `F0C(n+1).SPR`, the bosses also from `F1400`-`F1A00` |
-| Hit spark | frame flags bits 6-10 | spark animation `0xE8 + n` |
-| Damage | box attribute | low 7 bits of byte 0, out of a 128-unit life bar (quick slash 22, strong slash 42-44, quick kick 12); attribute `0x4080` (damage 0) is the proximity box that makes the opponent guard |
+| Hit spark | box attribute, second byte `& 0x1F`; table `0x4735E7`, 4 bytes a kind | {flags, spark animation, blood (`0x80` up: puffs), 0}, animations of class 0x13, shown in the middle of the overlap of the two boxes (`0x471882`, task `0x47327E`) |
+| Effects | started by `0x46C820`, number in D0, tasks in the table at `0x46C921` | dust of a fall `0x46CC21`, dust of a run and other one-shot animations `0x48C9C3`, afterimages, smoke, pieces. An object shows an animation of class `+0x64`: the fighter's number, or 0x13 for the common art |
+| Fight palette | `GAME1.PRG` snapshots | lines 0x00-0x0F from snapshot 0, 0x20-0xCF from snapshot 1; an object with bit 3 or 5 of `+0x88` set has its entries cut to 9 or 8 bits (`0x4DC825`; blood, with the red blood option `0x770AF8`) |
+| Damage | box attribute; rule `0x46A722` | low 7 bits of byte 0, **halved** (`0x471F5E`), out of a 128-unit life bar (quick slash 11, strong slash 21-22, quick kick 6); x exposure / 128, where exposure is byte 3 of the victim's action descriptor (128 standing, 147-198 during an attack: a counter hit) less `0x4A586C[life/4-1]` (much less damage near death). The first box of the list that touches counts. A guarded hit costs 2 or nothing, by the flags at `0x4735E7`; attribute `0x4080` (damage 0) is the proximity box that makes the opponent guard |
 | Player input | `0x77FD94` (Neo Geo BIOS layout, from the PC keyboard/joystick by `FUN_00412790`), copied each tick to object `+0xE9` held / `+0xEB` pressed / `+0xED` released by `0x45DA57` | bit 0 up, 1 down, 2 back, 3 forward (left/right swapped when facing left, `+0x7F`), 4-7 A B C D. The PC keys only feed this byte; nothing past it knows about them |
 | Command tables | reader `0x4A1F52`; pointer for character n at `0x4D5482 + 4n` | up to 32 entries `{u32 steps, u8 flags, u8 id, u8 mode, u8 handler}`; steps `{u8 mask, u8 value, u16 frames}` ended by mask 0, matched as `(input & mask) == value` on held directions plus buttons pressed or released; flags bit 0 = first step held (charge); mode `0xFF` or armed 0 / disarmed 1 (`+0xF4`); handler indexes `0x4A2354` (specials write the id to `+0xF7`, system actions to `+0xE6`). Later entries overwrite earlier ones |
 | Action scripts | descriptors `0x46C392`: pointer at `4*((n*2+disarmed)*8+kind)`, then 8 bytes per action id; runner `0x46AFCB` | script = steps `{u32 handler, u16 arg}` from `+0xF9`; `arg < 0x8000` is the animation (`0x4000` set: low 10 bits); handlers advance `+0xF9` or end the action (`0x48D252`, `0x48D277`, ...). Kind 1 ids: 0x01/06/0B/10/15/1A standing A B A+B C D C+D, 0x1F-0x24 far, 0x02/07/0C/11/16/1B crouching, 0x03/08/0D/12/17/1C air; 0x25 up specials. Kind is offset by `+0xF3` (far from the opponent) |
@@ -395,9 +400,37 @@ run in state -2 (the power bar shows the POW gauge); rage specials need rage
 and end it. Reactions that disarm set `var(52)`; bare-handed, the states use
 the disarmed animations (normals: the disarmed descriptor row; movement:
 state -3), armed-only specials are refused, and A or B near the dropped
-weapon picks it up (state 1500). No separate portrait art was found in the
-game's files (`SQU_xx` are not portraits; `GAME_CV`/`END_CV` are a second
-data bank), so portraits 9000,0/9000,1 are cut from the standing pose.
+weapon picks it up (state 1500). Portrait 9000,0 is the face from the game's
+select screen, 9000,1 the standing pose. The select screen (`selectart.go`) is
+the game's own: landscape `B100.BGR` record 0x23, faces and cursors `F1400.SPR`
+0x3957-0x3967, places from `0x4246EF`. The screens before and after a match,
+Continue and Game Over (`screens.go`) are drawn by a Lua module of the motif,
+`screens.lua`, which follows the game's scripts tick by tick; its art is the
+animations of class 0x13 (tables at `0x520FE0`, offsets from `0x521060`).
+
+Bodies and slow motion (`bodies.go`): the size boxes are the game's push boxes
+(`0x473F3C`), and actions whose descriptor says so have no body, such as Ukyo's
+dash slash, which runs through the opponent. A hit holds every other tick of the
+match for a time that grows with the damage (`0x4A55D8`), which is what leaves
+time to chain. The engine side is `src/samsho2.go`.
+
+What a hit looks like comes from the game's tables too. `attackReaction` in
+`ikemen.go` picks the victim's pose (high or low, light to hard) by the reaction
+the attack causes, not by its damage; a frame whose boxes hit differently gets
+one HitDef per box, chosen by distance. A victim in the air flies off and lands
+on its feet (states 6010-6012). `sparks.go` runs the game's own spark task for
+every kind and writes the spark, blood, drops, puffs and clash of blades as
+Explods, which go on during the freeze; the engine passes the point and the kind
+in the maps `_iksys_hitx`, `_iksys_hity`, `_iksys_hitspark`. Ukyo's dash slash
+leaves images behind (`marker.go`).
+
+What else a special or a reaction puts on screen (dust, smoke, afterimages,
+shell cases, Ukyo's apple, pieces of a broken weapon) is in `effects.go`. It runs
+the action in a duel with every task it starts, notes each task's picture and
+place tick by tick, and writes one Explod a task whose action has the path in its
+frame offsets, so any motion comes out exact. Effects seen only in a run that hits
+go to the hit branch, or wait for `MoveHit`. Effects a projectile leaves go when it
+lands. An effect's own attack boxes, if any, are not written: it is only shown.
 
 Palettes come from the player palette store above. Sprites are written as
 8-bit paletted PNG (SFF format 10): indices 1-128 are the player's eight
@@ -415,14 +448,14 @@ and CI refuses a `select.def` that still contains it.
 
 Decodes the `.BGR` background planes using the eight-row-per-scanline layout
 and palette-index interpretation recovered from the original renderer, then
-writes Ikemen `.sff` and `.def` files. It also copies the user's `SND_*.WAV`
-files beside the stages. No game images or audio are tracked: generated output
+writes Ikemen `.sff` and `.def` files. No game images or audio are tracked: generated output
 under `Ikemen-GO/stages/samsho2/` is ignored and must not be distributed.
 
-The stage-to-music pairing, layer placement and camera values are provisional
-guesses; palette snapshot 0 does not reproduce every stage's runtime palette.
-They need validation against a running original game before the generated
-stages can be called accurate conversions.
+Each fighter's home stage becomes `B0nn` (`nn` = character number + 1, hex). Its
+layers, far-plane scroll mode and palette come from tables in `SAMURAI2.EXE`
+(`layout.go`, `stagepal.go`); placement, floor line (208 of 224) and the 0.6875
+zoom-out were checked against frames of the running game. The original switches
+between its two zoom levels, while Ikemen zooms gradually with the distance.
 
 ---
 
@@ -496,6 +529,15 @@ libswresample-dev libswscale-dev libavfilter-dev`
   go test ./src/... -count=1 -vet=off)
 ```
 
+`samgen` also has tests that compare the port with the original: some run the
+EXE's own routines in the emulator, others read a recording of the running game.
+They need the user's own files and are skipped without them:
+
+```bash
+(cd SamuraiTools/samgen && SAMSHO2_GAME=/path/to/Game SAMSHO2_REC=/path/to/capture/play1 \
+  GOFLAGS=-mod=mod go test -count=1 .)
+```
+
 ### Checking the network path between two machines
 
 The engine links SDL, FFmpeg and GTK, so its test binary needs some 200 shared
@@ -557,7 +599,7 @@ SAMURAI_LIVE_LOBBY=http://<lobby-host>:8080 SAMURAI_LIVE_ROLE=host \
 | **Never tested across the internet** | Punching works between two machines through one NAT, but every test so far has been on one LAN. A symmetric NAT or CGNAT, which is what most home connections now give out, is a much harder case and is still unproven. |
 | **The game itself has never been played over the network** | `netcheck` proves the path opens. It says nothing about character select syncing, rollback behaviour or desync. |
 | **Moves follow the game's runs, not live code** | Each special is one run without a hit (far, and 40 px close) plus, where it differs, one run that hits a standing, idle opponent; branches on held buttons, on a guarding or airborne opponent, or on later hits take the paths those runs took. A projectile is one Ikemen animation at one speed. After the 0x10 stance the game lets forward guard for 15 ticks (`+0x113`); Ikemen has no forward guard. Nothing has been checked by playing yet. |
-| **No game AI, screens or music** | The CPU opponent is Ikemen's own: the game's AI task runs in the emulator but stalls without the round sequence around it, so its pattern choice is not ported. The select screen, story and endings (`END_CV`, the `SQU_xx` text bitmaps) and music are not converted; portraits are cut from the standing pose. |
+| **No game AI, screens or music** | The CPU opponent is Ikemen's own: the game's AI task runs in the emulator but stalls without the round sequence around it, so its pattern choice is not ported. The versus and quote screens, story and endings (`END_CV`, the `SQU_xx` text bitmaps) and music are not converted. |
 | **Basic hit slides are averaged** | The basic reactions run through Ikemen's common hit states, which slide at one speed; the game slows 0x100 a tick, so samgen uses the speed that covers the same distance. |
 | **Spectators do not verify content** | Players compare a content fingerprint before a match; watchers do not. A watcher whose `select.def` differs from the host's will load the wrong fighters, because the manifest carries roster indices. |
 

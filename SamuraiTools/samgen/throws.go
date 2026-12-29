@@ -213,7 +213,9 @@ sprpriority = 2
 						if hitAnim == 0 {
 							hitAnim, hitElem = a, i+1
 						}
-						damage = max(damage, bx.IkemenDamage())
+						if damage == 0 {
+							damage = bx.IkemenDamage() // the first box is the one that counts
+						}
 					}
 				}
 			}

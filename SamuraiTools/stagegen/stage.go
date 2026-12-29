@@ -8,30 +8,43 @@ import (
 	"strings"
 )
 
-// The original renders 320x224. Ikemen stages are conventionally authored in a
-// 320x240 space, so the extra rows sit below the floor and stay off screen.
+// The stage uses the original's own 320x224 picture, so what the camera shows
+// matches the game line for line.
 const (
 	stageWidth  = 320
-	stageHeight = 240
+	stageHeight = 224
 	// groundLine is where characters stand, measured from the top. With the
-	// camera at rest (Y 0x120, FUN_0042146e) the game draws a standing
-	// fighter's feet (Y 224) at screen Y 224 (0x420A86); the Neo Geo picture
-	// starts at line 16, so that is 16 px above the bottom: 224 of 240 here.
-	groundLine = 224
+	// camera at rest the game puts a standing fighter's feet (Y 224) at Neo
+	// Geo line 224 (0x420A86) at every zoom, and the picture starts at line
+	// 16. In captured frames the feet are at 208 as well.
+	groundLine = 224 - pictureTop
+
+	// worldWidth is how far the main layer reaches; the camera X runs 0-320.
+	worldWidth = 640
+
+	// zoomOut is the scale with the zoom variable (0x77690C) at its limit of
+	// 0x500: 1 - (0x500 >> 4) / 256.
+	zoomOut = 0.6875
+
+	// mainFrom and mainRows select the lines of the main tilemap a stage
+	// keeps. The feet stand on line 512 (= 0). Fully zoomed out the picture
+	// spans lines 209-535; some layers have opaque filler above line 192.
+	mainFrom = 200
+	mainRows = 340
 )
 
 // Layer is one decoded background plane on its way into a stage.
 type Layer struct {
 	ID    uint16
 	Image *image.NRGBA
+	Mode  int // scroll mode of a far plane, farNone for the main layer
+	Y     int // screen Y of the top line with the camera at rest
 }
 
-// StageOptions carries the parts of a stage that the .BGR file does not
-// describe. None of it is decoded, so all of it is a starting point.
+// StageOptions carries the parts of a stage that do not come from its layers.
 type StageOptions struct {
 	Name  string
 	Music string // path relative to the engine root, empty for silence
-	Delta float64
 }
 
 // WriteStage writes one Ikemen stage: an .sff holding the layers and a .def
@@ -86,14 +99,28 @@ func buildDef(base string, layers []Layer, opt StageOptions) string {
 	fmt.Fprintf(&b, "[Info]\nname = %q\ndisplayname = %q\nmugenversion = 1.1\nauthor = \"stagegen\"\n\n",
 		name, name)
 
+	// Zoomed out the picture is stageWidth/zoomOut wide. boundleft/right are
+	// for that state; the engine widens them as it zooms in, which gives the
+	// original's full 0-320 camera run at normal size.
+	half := stageWidth / 2 / zoomOut
+	bound := worldWidth/2 - int(half+.5)
 	b.WriteString("[Camera]\nstartx = 0\nstarty = 0\n")
-	b.WriteString("boundleft = -150\nboundright = 150\nboundhigh = -22\nboundlow = 0\n")
-	b.WriteString("verticalfollow = .2\nfloortension = 0\ntension = 60\n")
+	fmt.Fprintf(&b, "boundleft = %d\nboundright = %d\nboundhigh = -48\nboundlow = 0\n", -bound, bound)
+	// The camera rises with half the fighters' mean height times
+	// (0x500 - zoom) / 0x1000 (0x421E1C), so not at all when zoomed out. For
+	// one jumping fighter that is 0.078 of the height at normal size.
+	b.WriteString("verticalfollow = 0\nverticalfollowzoomdelta = .25\nfloortension = 0\n")
+	// The original starts to zoom out 192 pixels apart: 192 + 2*64 = 320.
+	b.WriteString("tension = 64\n")
+	// It keeps the point between the fighters in the middle (recording:
+	// camera X = their mean - 160 whenever it is not at a wall).
+	b.WriteString("autocenter = 1\n")
 	b.WriteString("overdrawhigh = 0\noverdrawlow = 0\ncuthigh = 0\ncutlow = 0\n")
-	b.WriteString("zoomout = 1\nzoomin = 1\n\n")
+	fmt.Fprintf(&b, "zoomout = %g\nzoomin = 1\n\n", zoomOut)
 
-	b.WriteString("[PlayerInfo]\np1startx = -70\np1starty = 0\np1facing = 1\n")
-	b.WriteString("p2startx = 70\np2starty = 0\np2facing = -1\n")
+	// Rounds start at X 240 and 400, the middle being 320.
+	b.WriteString("[PlayerInfo]\np1startx = -80\np1starty = 0\np1facing = 1\n")
+	b.WriteString("p2startx = 80\np2starty = 0\np2facing = -1\n")
 	b.WriteString("leftbound = -1000\nrightbound = 1000\n\n")
 
 	b.WriteString("[Bound]\nscreenleft = 15\nscreenright = 15\n\n")
@@ -112,25 +139,36 @@ func buildDef(base string, layers []Layer, opt StageOptions) string {
 
 	fmt.Fprintf(&b, "[BGdef]\nspr = %s.sff\ndebugbg = 0\n\n", base)
 
-	delta := opt.Delta
-	if delta <= 0 {
-		delta = 1
-	}
-
 	for i, l := range layers {
-		bounds := l.Image.Bounds()
-		// Anchor each layer to the bottom of the play area. Where the original
-		// actually put them is held in a stage table that is not decoded yet,
-		// so this lines the art up with the floor and leaves the rest to
-		// whoever tunes the stage.
-		y := stageHeight - bounds.Dy()
-		if y > 0 {
-			y = 0
-		}
-		fmt.Fprintf(&b, "[BG layer %d id %d]\ntype = normal\nspriteno = 0, %d\nlayerno = 0\n",
+		// mask: without it the engine draws transparent pixels black.
+		fmt.Fprintf(&b, "[BG layer %d id %d]\ntype = normal\nspriteno = 0, %d\nlayerno = 0\nmask = 1\ntile = 1, 0\n",
 			i, l.ID, i)
-		fmt.Fprintf(&b, "start = 0, %d\ndelta = %g, %g\ntile = 1, 0\n\n", y, delta, delta)
+		b.WriteString(placement(l))
+		b.WriteString("\n")
 	}
 
 	return b.String()
+}
+
+// placement writes where a layer sits and how it scrolls. X counts from the
+// middle of the screen, where the camera X at rest is 160.
+func placement(l Layer) string {
+	switch l.Mode {
+	case farHalf, farHalf2:
+		// Screen X -camera/2, not scaled by the zoom.
+		return fmt.Sprintf("start = %d, %d\ndelta = .5, 0\nzoomdelta = 0, 0\n", -80-stageWidth/2, l.Y)
+	case farDrift:
+		return fmt.Sprintf("start = %d, %d\ndelta = 0, 0\nzoomdelta = 0, 0\nvelocity = .5, 0\n", -80-stageWidth/2, l.Y)
+	case farZoom:
+		// Hidden above the picture until the game zooms out, then hanging
+		// from its top edge (line -16), unscaled. As part of the scenery,
+		// enlarged by 1/zoomOut, it ends up in the same place at full zoom.
+		// There the original moves it 160 pixels while the view's middle
+		// moves worldWidth/2 - 160/zoomOut.
+		scale := 1 / zoomOut
+		view := worldWidth/2 - stageWidth/2/zoomOut
+		return fmt.Sprintf("start = %.2f, %.2f\nscalestart = %.4f, %.4f\ndelta = %.4f, 1\nzoomdelta = 1, 1\n",
+			-worldWidth/2*scale, groundLine-(groundLine+pictureTop)*scale, scale, scale, 160/view*scale)
+	}
+	return fmt.Sprintf("start = %d, %d\ndelta = 1, 1\n", -worldWidth/2, l.Y)
 }

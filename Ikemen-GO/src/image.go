@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"image"
@@ -1590,6 +1591,26 @@ func loadingCanceled() bool {
 }
 
 // Loads the full SFF file
+// openInMemory reads a sprite file whole before it is parsed. The readers
+// below take it a field at a time, which is slow when every read is a trip to
+// another file system (a Windows drive seen from WSL, a network share).
+func openInMemory(filename string) (io.ReadSeekCloser, error) {
+	f, err := OpenFile(filename)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return nil, err
+	}
+	return memoryFile{bytes.NewReader(b)}, nil
+}
+
+type memoryFile struct{ *bytes.Reader }
+
+func (memoryFile) Close() error { return nil }
+
 func loadSff(filename string, char bool, isMainThread bool, isActPal bool) (*Sff, error) {
 	if loadingCanceled() {
 		return nil, ErrLoadingCanceled
@@ -1602,7 +1623,7 @@ func loadSff(filename string, char bool, isMainThread bool, isActPal bool) (*Sff
 	s := newSff()
 	s.filename = filename
 
-	f, err := OpenFile(filename)
+	f, err := openInMemory(filename)
 	if err != nil {
 		return nil, err
 	}
@@ -1763,7 +1784,7 @@ func preloadSff(filename string, char bool, preloadSpr map[[2]uint16]bool) (*Sff
 	sff := newSff()
 	sff.filename = filename
 
-	f, err := OpenFile(filename)
+	f, err := openInMemory(filename)
 	if err != nil {
 		return nil, nil, err
 	}

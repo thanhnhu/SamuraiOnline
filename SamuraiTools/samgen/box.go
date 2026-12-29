@@ -23,5 +23,6 @@ func (b Box) Damage() int { return int(b.Attr & 0x7f) }
 func (b Box) Hits() bool { return b.Attack && b.Damage() > 0 }
 
 // IkemenDamage scales the game's damage to Ikemen's 1000-point life bar.
-// Samurai Shodown II's bar holds 128 of these units.
-func (b Box) IkemenDamage() int { return b.Damage() * 1000 / 128 }
+// Samurai Shodown II's bar holds 128 units, and a hit takes half the box's
+// number (0x471F5E); damage.go has the rest of the rule.
+func (b Box) IkemenDamage() int { return b.Damage() / 2 * 1000 / lifeFull }

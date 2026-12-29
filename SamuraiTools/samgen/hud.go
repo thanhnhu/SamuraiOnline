@@ -242,9 +242,8 @@ func litGauge(empty *image.NRGBA, skip int, mirrored bool) *image.NRGBA {
 	return out
 }
 
-// hudFightDef places the pieces where the game draws them (320x240 here,
-// the game's 224 lines from the top; the POW gauges keep their distance
-// from the bottom). Fonts draw on their baseline, so text sits 8 px (the
+// hudFightDef places the pieces where the game draws them, on its own 320x224
+// picture (the stages use the same size, see stagegen). Fonts draw on their baseline, so text sits 8 px (the
 // timer's digits 16 px) below the line the game starts it on. The game has
 // no portraits on the fight screen, so the stock [Face] goes off screen.
 func hudFightDef() string {
@@ -252,7 +251,7 @@ func hudFightDef() string {
 [Info]
 name = "Samurai Shodown II"
 author = "samgen"
-localcoord = 320,240
+localcoord = 320,224
 
 [Files]
 sff = %[1]s
@@ -277,11 +276,11 @@ p2.front.spr = 11,1
 p2.range.x = 0,127
 
 [Powerbar]
-p1.pos = 32,216
+p1.pos = 32,200
 p1.bg0.spr = 30,0
 p1.front.spr = 31,0
 p1.range.x = 16,79
-p2.pos = 208,216
+p2.pos = 208,200
 p2.bg0.spr = 30,1
 p2.front.spr = 31,1
 p2.range.x = 63,0

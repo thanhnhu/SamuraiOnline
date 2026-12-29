@@ -32,6 +32,44 @@ DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 \
   XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir ./Ikemen_GO_Linux  # WSLg
 ```
 
+### Playing with the Samurai Shodown II roster
+
+All 17 characters, their home stages, the select screen and the HUD are built
+on your machine from your own copy of the PC game. `SAMURAI2.EXE` must sit
+beside its `DATA/` directory. Generate them once, in this order:
+
+```bash
+export GAME=/path/to/your/SamuraiShodownII   # holds SAMURAI2.EXE and DATA/
+cd SamuraiTools/stagegen
+go run . -data "$GAME/DATA" -out ../../Ikemen-GO/stages/samsho2
+cd ../samgen
+go run . -game "$GAME" -all -out ../../Ikemen-GO/chars   # takes a few minutes
+go run . -game "$GAME" -motif ../../Ikemen-GO/data       # select screen and HUD
+```
+
+To get that select screen and HUD, set this in `Ikemen-GO/save/config.ini` (the
+engine creates the file on its first run):
+
+```ini
+Motif = data/samsho2/system.def
+```
+
+Then, from `Ikemen-GO/` (under WSLg, with the three variables shown above):
+
+```bash
+./Ikemen_GO_Linux                                                  # main menu
+./Ikemen_GO_Linux -p1 ss2_05 -p2 ss2_08 -p2.ai 8 -s samsho2/B006   # Ukyo vs Earthquake (computer)
+./Ikemen_GO_Linux -p1 ss2_05 -p2 ss2_08 -s samsho2/B006            # two players
+```
+
+In PowerShell, quote flags that contain a dot: `'-p2.ai'`. Stage `B0nn` is the
+home of character `ss2_xx`, with nn = xx + 1 in hex. Keys are listed in
+[`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-controls).
+
+There is no music: the game plays it from CD audio tracks, which a copy of
+`DATA/` does not include. The generated files are SNK's material: they are
+git-ignored and must not be committed or distributed.
+
 ### What setup.sh does, and why it is needed
 
 The engine **and most of its runtime assets** are in this repository, so a clone
@@ -42,30 +80,7 @@ here than a small one. They are CC BY 3.0 and CC BY-NC 3.0 — see
 
 `Ikemen-GO/sound/` is the exception: it is empty, so the sample stage prints
 `Failed to open BGM: open sound/kfm.mid` and plays in silence. The game is
-otherwise unaffected. To generate Samurai Shodown II stages from your own
-game-data copy, run `stagegen` separately:
-
-```bash
-cd SamuraiTools/stagegen
-export GAME=/path/to/your/SamuraiShodownII
-go run . -data "$GAME/DATA" -out ../../Ikemen-GO/stages/samsho2
-```
-
-Then start a generated stage, for example:
-
-```bash
-cd Ikemen-GO
-./Ikemen_GO_Linux -p1 jubei -p2 jubei2 -s samsho2/B011
-```
-
-The stages have no music: the game plays its music from CD audio tracks,
-which a copy of `DATA/` does not include (`DATA/SND_xx.WAV` are the
-characters' voice and effect banks, not music). `stagegen` uses an estimated
-layer placement, scroll rate, and floor height.
-Palette snapshot 0 is only an approximation; exact per-stage palettes and
-camera/layout values still need to be recovered from a running original game.
-Generated `.def`, `.sff`, and WAV files stay in the ignored
-`Ikemen-GO/stages/samsho2/` directory and must not be committed or distributed.
+otherwise unaffected.
 
 Characters are the exception. `jubei` and `jubei2` are generated from Samurai
 Shodown artwork, which is not ours to redistribute, so `--chars` clones
@@ -121,8 +136,8 @@ a player and **S** joins as a watcher; watching does not use the second player
 seat, so a room stays joinable while people spectate.
 
 Modules: `Ikemen-GO/` (engine fork), `ggpo/` (rollback fork), `SamuraiLobby/`
-(server), and `SamuraiTools/chargen`, `SamuraiTools/sprtool`, and
-`SamuraiTools/stagegen` (asset tools). There is no root `go.mod` — each is a
+(server), and `SamuraiTools/samgen`, `SamuraiTools/stagegen`,
+`SamuraiTools/chargen` and `SamuraiTools/sprtool` (asset tools). There is no root `go.mod` — each is a
 separate module.
 
 ### Checking the connection before you blame the game
@@ -160,10 +175,11 @@ and converting assets — not physics, hitboxes, or netcode.
 
 Where it stands: lobby server and NAT traversal work and are tested; hole
 punching has been verified between two machines with a NAT between them; the
-engine runs; one playable character exists. The gaps are listed honestly in
+engine runs; all 17 Samurai Shodown II characters and their stages can be
+generated from the original game. The gaps are listed honestly in
 [`ARCHITECTURE.md` §8](ARCHITECTURE.md#8-status) — the big ones being that
-nothing has been tried across the internet, the game itself has never been
-played over the network, and there is no Samurai Shodown II roster yet.
+nothing has been tried across the internet and the game itself has never been
+played over the network.
 
 ### B. Rewrite in Unity — the original plan, still viable
 

@@ -213,8 +213,11 @@ Những quyết định bảo mật đáng giữ:
 | `src/netplay.go` | sửa | `conn` giờ là `net.Conn`; thêm `AcceptRelayed`/`ConnectRelayed` và cặp ưu tiên trực tiếp `AcceptDirectThenRelay`/`ConnectDirectThenRelay`. |
 | `src/rollback.go` | sửa | `InitP1`/`InitP2` gọi `natRemote` và `initGGPOConnection`; thêm `InitSpectator` và `attachSpectators`. |
 | `src/script.go` | sửa | `enterNetPlay` dùng chung `netPlayBegin()`. |
+| `src/samsho2.go` | mới | Các luật của game gốc mà Ikemen không có: thân người đẩy nhau, trận đấu chạy chậm sau khi trúng đòn, và điểm chạm chính xác của đòn (để đặt tia lửa). Chỉ áp dụng cho nhân vật yêu cầu (hằng `push.step`, map `_iksys_hitslow`). |
+| `src/char.go` | sửa | Gọi luật đẩy thân trước luật có sẵn; đi nửa tốc độ khi hai thân chạm nhau. |
+| `src/image.go` | sửa | Đọc cả file `.sff` vào bộ nhớ rồi mới phân tích, để nạp nhanh hơn. |
 | `src/config.go` | sửa | `Netplay.LobbyURL`, `Netplay.LobbyName`. |
-| `src/system.go` | sửa | gọi `lobbyScriptInit(l)`. |
+| `src/system.go` | sửa | gọi `lobbyScriptInit(l)`; chạy nhịp chậm sau khi trúng đòn ở mỗi tick. |
 | `external/script/lobby.lua` | mới | Màn hình duyệt phòng, lối vào chế độ xem, công bố manifest. |
 | `external/script/main.lua` | sửa | Xử lý `lobbybrowser`; `f_connect` nhận thêm vai trò relay. |
 | `data/ikemen1/system.def` | sửa | Mục menu `ONLINE LOBBY`. |
@@ -301,8 +304,10 @@ Mọi định dạng dưới đây đọc từ mã, không đoán:
 | Pivot | `GAME1.PRG + 0x8000`, 3 byte mỗi số sprite toàn cục | x/y có dấu 10 bit; góc trên-trái sprite ở `pos - pivot` |
 | Thứ tự mảnh | bảng `0x4204B2`/`0x4204D2`, ưu tiên `0x420214` | danh sách sprite sắp theo ưu tiên bởi `FUN_00420b92` |
 | Số sprite | chỉ số bản ghi `.SPR` | toàn cục `0..0x3FFF`; `PLY_n` vẽ từ `F0C(n+1).SPR`, boss dùng thêm `F1400`-`F1A00` |
-| Tia trúng đòn | bit 6-10 của flags | animation `0xE8 + n` |
-| Sát thương | thuộc tính hộp | 7 bit thấp của byte 0, trên thanh máu 128 đơn vị (chém nhẹ 22, chém mạnh 42-44, đá nhẹ 12); thuộc tính `0x4080` (sát thương 0) là hộp kích hoạt đỡ đòn |
+| Tia trúng đòn | byte thứ hai của thuộc tính hộp `& 0x1F`; bảng `0x4735E7`, 4 byte mỗi loại | {cờ, animation tia lửa, máu (từ `0x80`: khói), 0}, animation thuộc lớp 0x13, hiện ở giữa phần chồng nhau của hai hộp (`0x471882`, task `0x47327E`) |
+| Hiệu ứng | bắt đầu từ `0x46C820`, số hiệu trong D0, task ở bảng `0x46C921` | bụi khi ngã `0x46CC21`, bụi khi lao và các animation chạy một lần `0x48C9C3`, bóng mờ, khói, mảnh vỡ. Mỗi object hiện animation của lớp `+0x64`: số của nhân vật, hoặc 0x13 là hình dùng chung |
+| Bảng màu trong trận | các ảnh chụp palette trong `GAME1.PRG` | dải 0x00-0x0F lấy từ ảnh 0, 0x20-0xCF từ ảnh 1; vật có bit 3 hoặc 5 của `+0x88` thì chỉ số màu bị cắt còn 9 hoặc 8 bit (`0x4DC825`; dùng cho máu, khi bật tuỳ chọn máu đỏ `0x770AF8`) |
+| Sát thương | thuộc tính hộp; luật ở `0x46A722` | 7 bit thấp của byte 0, **chia đôi** (`0x471F5E`), trên thanh máu 128 đơn vị (chém nhẹ 11, chém mạnh 21-22, đá nhẹ 6); x độ hở / 128, độ hở là byte 3 trong bộ mô tả hành động của người bị đánh (128 khi đứng, 147-198 khi đang ra đòn: phản đòn) trừ `0x4A586C[máu/4-1]` (gần chết thì mất ít hơn nhiều). Hộp đầu tiên trong danh sách chạm được sẽ được tính. Đỡ đòn mất 2 hoặc không mất, theo cờ ở `0x4735E7`; thuộc tính `0x4080` (sát thương 0) là hộp kích hoạt đỡ đòn |
 | Input người chơi | `0x77FD94` (bố cục BIOS Neo Geo, `FUN_00412790` đổi từ bàn phím/joystick PC sang), mỗi tick `0x45DA57` chép vào object `+0xE9` đang giữ / `+0xEB` vừa nhấn / `+0xED` vừa thả | bit 0 lên, 1 xuống, 2 lùi, 3 tiến (đổi trái/phải khi quay trái, `+0x7F`), 4-7 A B C D. Phím PC chỉ đi vào byte này, phần sau không biết đến phím |
 | Bảng lệnh | bộ đọc `0x4A1F52`; con trỏ của nhân vật n ở `0x4D5482 + 4n` | tối đa 32 mục `{u32 bước, u8 cờ, u8 mã, u8 chế độ, u8 handler}`; bước `{u8 mặt nạ, u8 giá trị, u16 frame}` kết thúc bằng mặt nạ 0, khớp khi `(input & mặt nạ) == giá trị` với hướng đang giữ + nút vừa nhấn hoặc vừa thả; cờ bit 0 = giữ bước đầu (tích); chế độ `0xFF` hoặc có kiếm 0 / mất kiếm 1 (`+0xF4`); handler tra ở `0x4A2354` (chiêu ghi mã vào `+0xF7`, hành động hệ thống vào `+0xE6`). Mục sau ghi đè mục trước |
 | Script hành động | bộ mô tả `0x46C392`: con trỏ ở `4*((n*2+mất_kiếm)*8+loại)`, rồi 8 byte mỗi mã; bộ chạy `0x46AFCB` | script = các bước `{u32 handler, u16 tham số}` chạy từ `+0xF9`; tham số `< 0x8000` là animation (có `0x4000`: 10 bit thấp); handler tăng `+0xF9` hoặc kết thúc (`0x48D252`, `0x48D277`, ...). Mã loại 1: 0x01/06/0B/10/15/1A đứng A B A+B C D C+D, 0x1F-0x24 đứng xa, 0x02/07/0C/11/16/1B ngồi, 0x03/08/0D/12/17/1C trên không; từ 0x25 là chiêu đặc biệt. Loại cộng thêm `+0xF3` (xa đối thủ) |
@@ -383,9 +388,36 @@ chết (182) và mở màn (190, thế sẵn sàng) phát script loại 6. POW, 
 POW); chiêu nộ cần đang nộ và kết thúc nộ. Phản ứng làm rơi kiếm đặt `var(52)`;
 khi tay không, các state dùng animation mất kiếm (đòn thường: hàng mất kiếm của
 bộ mô tả; di chuyển: state -3), chiêu cần kiếm bị chặn, và A hoặc B gần chỗ kiếm
-rơi để nhặt (state 1500). Không tìm thấy ảnh chân dung riêng trong file game
-(`SQU_xx` không phải chân dung; `GAME_CV`/`END_CV` là kho dữ liệu thứ hai), nên
-chân dung 9000,0/9000,1 được cắt từ tư thế đứng.
+rơi để nhặt (state 1500). Chân dung 9000,0 là ô mặt ở màn chọn nhân vật của
+game, 9000,1 là tư thế đứng. Màn chọn (`selectart.go`) là của chính game: tranh
+nền `B100.BGR` bản ghi 0x23, ô mặt và con trỏ `F1400.SPR` 0x3957-0x3967, vị trí
+từ `0x4246EF`. Màn trước trận, sau trận, Continue và Game Over (`screens.go`) do
+module Lua `screens.lua` của motif vẽ, đi theo script của game từng tick; hình là
+các animation lớp 0x13 (bảng ở `0x520FE0`, offset tính từ `0x521060`).
+
+Thân người và nhịp chậm (`bodies.go`): hộp thân là hộp đẩy của game
+(`0x473F3C`); hành động nào có cờ trong bộ mô tả thì không có thân, như chiêu
+xẹt của Ukyo chạy xuyên qua đối thủ. Khi trúng đòn, trận đấu dừng cách một tick
+trong một thời gian tăng theo sát thương (`0x4A55D8`), nhờ vậy mới kịp nối đòn.
+Phần engine nằm ở `src/samsho2.go`.
+
+Hình ảnh lúc trúng đòn cũng lấy từ bảng của game. `attackReaction` trong
+`ikemen.go` chọn tư thế nạn nhân (cao hay thấp, nhẹ đến mạnh) theo phản ứng mà
+đòn gây ra, không theo sát thương; frame có các hộp gây kết quả khác nhau thì có
+mỗi hộp một HitDef, chọn theo khoảng cách. Nạn nhân đang trên không thì văng đi
+rồi tiếp đất bằng chân (state 6010-6012). `sparks.go` chạy chính task tia lửa
+của game cho từng loại và ghi tia lửa, máu, giọt máu, khói, tia kim loại khi đỡ
+thành Explod, vẫn chạy trong lúc khựng; engine truyền điểm chạm và loại qua các
+map `_iksys_hitx`, `_iksys_hity`, `_iksys_hitspark`. Chiêu xẹt của Ukyo để lại
+bóng mờ (`marker.go`).
+
+Những thứ khác mà chiêu hay phản ứng đưa lên màn hình (bụi, khói, bóng mờ, vỏ đạn,
+quả táo của Ukyo, mảnh vũ khí gãy) nằm trong `effects.go`. File này chạy hành động
+trong một trận đấu cùng mọi task nó khởi động, ghi hình và vị trí của từng task
+theo từng tick, rồi viết mỗi task thành một Explod có đường đi nằm sẵn trong offset
+của các frame, nên chuyển động kiểu nào cũng chính xác. Hiệu ứng chỉ có khi trúng
+đòn thì vào nhánh trúng đòn, hoặc chờ `MoveHit`. Hiệu ứng do đạn để lại mất đi khi
+đạn chạm người. Nếu hiệu ứng có hộp tấn công thì hộp đó không được ghi: chỉ có hình.
 
 Palette lấy từ kho palette người chơi ở trên. Sprite được ghi dạng PNG 8-bit
 có palette (SFF định dạng 10): chỉ số 1-128 là tám palette người chơi, 129-255
@@ -401,13 +433,14 @@ chọn trong một khối có đánh dấu; `-unregister` gỡ khối đó, và 
 
 Giải mã các lớp nền `.BGR` theo cấu trúc tám hàng cho mỗi scanline và cách dùng
 chỉ số palette đã tìm ra từ renderer gốc, rồi ghi file `.sff` và `.def` cho
-Ikemen. Công cụ cũng chép các file `SND_*.WAV` của người dùng cạnh stage. Không
-asset game nào được theo dõi trong git: đầu ra ở `Ikemen-GO/stages/samsho2/`
+Ikemen. Không asset game nào được theo dõi trong git: đầu ra ở `Ikemen-GO/stages/samsho2/`
 được ignore và không được phân phối.
 
-Ghép nhạc với stage, vị trí lớp và thông số camera hiện vẫn là phỏng đoán;
-palette snapshot 0 không khớp palette lúc chạy của mọi stage. Cần đối chiếu
-với game gốc đang chạy trước khi gọi đây là bản chuyển đổi chính xác.
+Sân nhà của mỗi nhân vật thành `B0nn` (`nn` = số nhân vật + 1, hệ 16). Các lớp,
+kiểu cuộn của lớp xa và palette lấy từ các bảng trong `SAMURAI2.EXE`
+(`layout.go`, `stagepal.go`); vị trí, mặt đất (dòng 208/224) và mức zoom ra
+0.6875 đã được đối chiếu với frame của game đang chạy. Bản gốc chuyển qua lại
+giữa hai mức zoom, còn Ikemen zoom dần theo khoảng cách.
 
 ---
 
@@ -474,6 +507,15 @@ libswresample-dev libswscale-dev libavfilter-dev`
   go test ./src/... -count=1 -vet=off)
 ```
 
+`samgen` còn có các test so bản port với game gốc: một số chạy chính mã trong
+EXE bằng bộ giả lập, số khác đọc bản ghi lúc game gốc đang chạy. Chúng cần file
+của chính người dùng, không có thì tự bỏ qua:
+
+```bash
+(cd SamuraiTools/samgen && SAMSHO2_GAME=/đường/dẫn/Game SAMSHO2_REC=/đường/dẫn/capture/play1 \
+  GOFLAGS=-mod=mod go test -count=1 .)
+```
+
 ### Kiểm tra đường mạng giữa hai máy
 
 Engine liên kết tới SDL, FFmpeg và GTK, nên file test của nó cần khoảng 200 thư
@@ -536,7 +578,7 @@ SAMURAI_LIVE_LOBBY=http://<may-chu-lobby>:8080 SAMURAI_LIVE_ROLE=host \
 | **Chưa từng thử qua internet** | Đục lỗ NAT chạy được giữa hai máy qua một lớp NAT, nhưng mọi phép thử đến giờ đều trong cùng một mạng LAN. NAT đối xứng hoặc CGNAT — thứ mà phần lớn đường truyền gia đình hiện nay cấp — là bài toán khó hơn nhiều và vẫn chưa được chứng minh. |
 | **Bản thân game chưa từng được chơi qua mạng** | `netcheck` chứng minh đường mạng mở được. Nó không nói gì về việc đồng bộ màn chọn nhân vật, hành vi rollback hay lệch trạng thái. |
 | **Chiêu theo các lần chạy của game, không chạy mã trực tiếp** | Mỗi chiêu là một lần chạy không trúng (ở xa và sát 40 px) cộng, nếu khác, một lần trúng đối thủ đứng yên; nhánh theo nút đang giữ, theo đối thủ đỡ hay đang trên không, hay theo các đòn trúng sau đi theo đúng nhánh của các lần chạy đó. Mỗi đạn là một anim Ikemen với một tốc độ. Sau tư thế 0x10 game cho đỡ khi tiến trong 15 tick (`+0x113`); Ikemen không có đỡ khi tiến. Chưa kiểm bằng cách chơi thử. |
-| **Chưa có AI, màn hình và nhạc của game** | Đối thủ máy là AI của Ikemen: task AI của game chạy được trong bộ giả lập nhưng đứng yên khi thiếu trình tự hiệp đấu xung quanh, nên cách chọn mẫu chưa được port. Màn chọn, cốt truyện và kết thúc (`END_CV`, ảnh chữ `SQU_xx`) và nhạc chưa chuyển; chân dung cắt từ tư thế đứng. |
+| **Chưa có AI, màn hình và nhạc của game** | Đối thủ máy là AI của Ikemen: task AI của game chạy được trong bộ giả lập nhưng đứng yên khi thiếu trình tự hiệp đấu xung quanh, nên cách chọn mẫu chưa được port. Màn VS và màn câu nói trước trận, cốt truyện và kết thúc (`END_CV`, ảnh chữ `SQU_xx`) và nhạc chưa chuyển. |
 | **Trượt khi trúng đòn cơ bản là trung bình** | Phản ứng cơ bản chạy qua state trúng đòn chung của Ikemen, trượt với một tốc độ; game giảm 0x100 mỗi tick, nên samgen dùng tốc độ cho cùng quãng đường. |
 | **Người xem không kiểm tra nội dung** | Người chơi có đối chiếu vân tay nội dung trước trận; người xem thì không. Ai có `select.def` khác chủ phòng sẽ nạp nhầm nhân vật, vì manifest chỉ mang chỉ số trong danh sách. |
 

@@ -70,6 +70,13 @@ func (g *Game1) Palette(n int) []color.RGBA {
 	return out
 }
 
+// FightPalette is palette RAM as a fight has it (seen in captures): the first
+// 16 lines of snapshot 0, the rest of snapshot 1. Lines 0x10-0x1F belong to
+// the players (playerpal.go), 0xD0 up to the stage.
+func (g *Game1) FightPalette() []color.RGBA {
+	return append(g.Palette(0)[:0x100], g.Palette(1)[0x100:]...)
+}
+
 func rgb555(c uint16) color.RGBA {
 	r, gg, b := (c>>10)&0x1f, (c>>5)&0x1f, c&0x1f
 	x := func(v uint16) uint8 { return uint8(v<<3 | v>>2) }

@@ -111,6 +111,7 @@ type SystemStateVars struct {
 	finishType              FinishType
 	winwaittime             int32
 	slowtime                int32
+	hitslow                 int32 // samsho2.go
 	changeStateNest         int32
 	nomusic                 bool
 	timerStart              int32
@@ -2246,7 +2247,7 @@ func (s *System) resetGblEffect() {
 	s.bgPalFX.clear()
 	s.envShake.clear()
 	s.zoom.reset()
-	s.pausetime, s.pausetimebuffer = 0, 0
+	s.pausetime, s.pausetimebuffer, s.hitslow = 0, 0, 0
 	s.supertime, s.supertimebuffer = 0, 0
 	s.envcol_time = 0
 	s.specialFlag = 0
@@ -2838,6 +2839,7 @@ func (s *System) action() {
 			s.pausetimebuffer = ^s.pausetimebuffer
 			s.pausetime = s.pausetimebuffer
 		}
+		s.stepHitSlow()
 
 		// In Mugen 1.1, few global AssertSpecial flags persist during pauses. Seemingly only TimerFreeze
 		if s.supertime <= 0 && s.pausetime <= 0 {

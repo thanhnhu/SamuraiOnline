@@ -31,6 +31,44 @@ DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 \
   XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir ./Ikemen_GO_Linux  # WSLg
 ```
 
+### Chơi với dàn nhân vật Samurai Shodown II
+
+Cả 17 nhân vật, sân nhà của họ, màn chọn nhân vật và HUD đều được sinh ngay
+trên máy bạn, từ bản game PC của chính bạn. `SAMURAI2.EXE` phải nằm cạnh thư
+mục `DATA/`. Chỉ cần sinh một lần, theo đúng thứ tự này:
+
+```bash
+export GAME=/duong/dan/toi/ban/SamuraiShodownII   # chứa SAMURAI2.EXE và DATA/
+cd SamuraiTools/stagegen
+go run . -data "$GAME/DATA" -out ../../Ikemen-GO/stages/samsho2
+cd ../samgen
+go run . -game "$GAME" -all -out ../../Ikemen-GO/chars   # mất vài phút
+go run . -game "$GAME" -motif ../../Ikemen-GO/data       # màn chọn nhân vật và HUD
+```
+
+Để dùng màn chọn nhân vật và HUD đó, đặt dòng sau trong
+`Ikemen-GO/save/config.ini` (engine tự tạo file này ở lần chạy đầu):
+
+```ini
+Motif = data/samsho2/system.def
+```
+
+Rồi chạy từ `Ikemen-GO/` (trên WSLg thì thêm ba biến môi trường ở trên):
+
+```bash
+./Ikemen_GO_Linux                                                  # menu chính
+./Ikemen_GO_Linux -p1 ss2_05 -p2 ss2_08 -p2.ai 8 -s samsho2/B006   # Ukyo đấu Earthquake (máy)
+./Ikemen_GO_Linux -p1 ss2_05 -p2 ss2_08 -s samsho2/B006            # hai người chơi
+```
+
+Trong PowerShell, các cờ có dấu chấm phải để trong nháy: `'-p2.ai'`. Sân `B0nn`
+là sân nhà của nhân vật `ss2_xx`, với nn = xx + 1 (hệ 16). Bảng phím nằm ở
+[`ARCHITECTURE.vi.md` §6](ARCHITECTURE.vi.md#6-điều-khiển).
+
+Chưa có nhạc: game phát nhạc từ các track audio trên CD, mà bản sao `DATA/`
+không có. Các file sinh ra là tài sản của SNK: chúng đã được gitignore, không
+được commit hoặc phân phối.
+
 ### `setup.sh` làm gì, và vì sao cần nó
 
 Engine **và phần lớn asset chạy game** đều nằm sẵn trong kho này, nên chỉ cần
@@ -40,29 +78,7 @@ Asset theo giấy phép CC BY 3.0 và CC BY-NC 3.0 — xem `Ikemen-GO/LICENCE.tx
 
 Riêng `Ikemen-GO/sound/` thì **rỗng**, nên màn mẫu báo
 `Failed to open BGM: open sound/kfm.mid` và chơi không có nhạc. Ngoài việc đó
-game vẫn chạy bình thường. Muốn sinh màn Samurai Shodown II từ bản game của
-bạn, chạy riêng `stagegen`:
-
-```bash
-cd SamuraiTools/stagegen
-export GAME=/duong/dan/toi/ban/SamuraiShodownII
-go run . -data "$GAME/DATA" -out ../../Ikemen-GO/stages/samsho2
-```
-
-Sau đó chọn một màn đã sinh, ví dụ:
-
-```bash
-cd Ikemen-GO
-./Ikemen_GO_Linux -p1 jubei -p2 jubei2 -s samsho2/B011
-```
-
-Các màn chưa có nhạc: game phát nhạc từ các track audio trên CD, mà bản sao
-`DATA/` không có (`DATA/SND_xx.WAV` là bộ tiếng hô và hiệu ứng của nhân vật,
-không phải nhạc). `stagegen` **ước đoán** vị trí các lớp, tốc độ cuộn và độ
-cao mặt đất. Palette snapshot 0 chỉ cho màu gần đúng; palette
-riêng từng màn và thông số camera/bố cục chính xác vẫn cần được lấy từ game gốc
-đang chạy. Các file `.def`, `.sff` và WAV do công cụ sinh nằm trong thư mục đã
-gitignore `Ikemen-GO/stages/samsho2/` — không được commit hoặc phân phối.
+game vẫn chạy bình thường.
 
 Nhân vật là ngoại lệ. `jubei` và `jubei2` được sinh ra từ tranh vẽ của Samurai
 Shodown, thứ không thuộc quyền phân phối của chúng ta, nên `--chars` sẽ clone
@@ -116,8 +132,8 @@ chơi và **S** để vào xem; người xem không chiếm ghế người chơi
 phòng vẫn còn chỗ trong lúc có người theo dõi.
 
 Các module: `Ikemen-GO/` (fork engine), `ggpo/` (fork thư viện rollback),
-`SamuraiLobby/` (máy chủ), `SamuraiTools/chargen`, `SamuraiTools/sprtool` và
-`SamuraiTools/stagegen` (công cụ chuyển đổi asset). Không có `go.mod` ở gốc —
+`SamuraiLobby/` (máy chủ), `SamuraiTools/samgen`, `SamuraiTools/stagegen`,
+`SamuraiTools/chargen` và `SamuraiTools/sprtool` (công cụ chuyển đổi asset). Không có `go.mod` ở gốc —
 mỗi thư mục là một module riêng.
 
 ### Kiểm tra đường mạng trước khi đổ lỗi cho game
@@ -156,11 +172,10 @@ sẵn rollback netcode GGPO. Nhờ vậy công việc còn lại là: ghép tr�
 và chuyển đổi asset — chứ không phải vật lý, hộp va chạm hay netcode.
 
 Tình trạng: máy chủ lobby và phần xuyên NAT chạy được và đã có test; đục lỗ NAT
-đã được kiểm chứng giữa hai máy thật có NAT ở giữa; engine chạy; có một nhân
-vật chơi được. Những chỗ còn thiếu được liệt kê thẳng thắn ở
+đã được kiểm chứng giữa hai máy thật có NAT ở giữa; engine chạy; sinh được cả
+17 nhân vật Samurai Shodown II cùng sân đấu từ bản game gốc. Những chỗ còn thiếu được liệt kê thẳng thắn ở
 [`ARCHITECTURE.vi.md` §8](ARCHITECTURE.vi.md#8-tình-trạng) — lớn nhất là chưa
-từng thử qua internet, bản thân game chưa từng được chơi qua mạng, và chưa có
-dàn nhân vật Samurai Shodown II.
+từng thử qua internet, và bản thân game chưa từng được chơi qua mạng.
 
 ### B. Viết lại bằng Unity — kế hoạch ban đầu, vẫn khả thi
 
